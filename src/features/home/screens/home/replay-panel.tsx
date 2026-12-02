@@ -8,6 +8,7 @@ import {
 
 import {DriverOrderCard} from './driver-order-card';
 import {EndShiftButton} from './end-shift-form';
+import {ReplayVoice} from './replay-voice';
 import {StartShiftForm} from './start-shift-form';
 import styles from './home-screen.module.css';
 
@@ -170,6 +171,7 @@ export function ReplayPanel() {
         <StartShiftForm key={prepared?.id} selectionId={prepared?.id} disabled={startDisabled} />
         {shiftActive && <EndShiftButton />}
       </section>
+      <ReplayVoice driverId={shift?.driverId ?? prepared?.driverId} active={shiftActive} selectionId={prepared?.id} status={status} />
       {snapshot && (
         <section className={styles.ordersFeed}>
           <h2>Лента симуляции</h2>

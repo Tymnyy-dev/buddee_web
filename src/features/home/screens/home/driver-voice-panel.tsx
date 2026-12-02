@@ -23,7 +23,8 @@ type Confirmation =
   | {kind: 'hide' | 'bid'; message: string; offer: VoiceOffer; price?: number};
 
 type VoiceProps = {
-  token: string;
+  /** Driver announced by the simulator; the server signs the backend credentials. */
+  driverId: string;
   active: boolean;
   initialInput?: VoiceInput;
   orders: RefObject<DriverOrdersHandle | null>;
@@ -41,7 +42,7 @@ function available(orders: VoiceProps['orders'], offer: VoiceOffer) {
 
 /** Records short commands and submits confirmed transcripts to the assistant. */
 export function DriverVoicePanel(props: VoiceProps) {
-  const {token, active, orders} = props;
+  const {active, orders} = props;
   const latest = useRef(props);
   useLayoutEffect(() => { latest.current = props; }, [props]);
   const session = useRef<VoiceSession>(null);
@@ -391,7 +392,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({token, text, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}),
+        body: JSON.stringify({driverId: latest.current.driverId, text, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}),
         signal: controller.signal,
       });
       const result: unknown = await response.json();
@@ -406,7 +407,8 @@ export function DriverVoicePanel(props: VoiceProps) {
         void latest.current.shift('shift.status');
         await announce(result.text, controller, result.speak);
       } else {
-        setMessage(response.status === 401 ? 'Токен водителя не принят.' :
+        setMessage(response.status === 400 ? 'Водитель не определён. Дождитесь выбора смены.' :
+          response.status === 401 ? 'Водитель не принят сервером.' :
           response.status === 409 ? 'Помощник отклонил запрос. Проверьте, включён ли языковой режим.' :
             'Помощник недоступен. Проверьте связь и состояние смены.');
       }

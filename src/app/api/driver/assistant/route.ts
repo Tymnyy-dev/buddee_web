@@ -1,4 +1,5 @@
 import {readDriverBackend} from '@/features/driver/api/driver-backend';
+import {replayDriverToken} from '@/features/driver/api/replay-driver-token';
 
 function isTimeZone(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 100 ||
@@ -11,13 +12,13 @@ function isTimeZone(value: unknown): value is string {
   }
 }
 
-/** Sends a confirmed transcript to the authenticated driver assistant. */
+/** Sends a confirmed transcript to the assistant on behalf of the simulated driver. */
 export async function POST(request: Request): Promise<Response> {
   const headers = {'Cache-Control': 'no-store'};
   const body: unknown = await request.json().catch(() => undefined);
-  if (typeof body !== 'object' || body === null ||
-      !('token' in body) || typeof body.token !== 'string' ||
-      !/^[A-Za-z0-9_-]{24,}$/.test(body.token) ||
+  const token = typeof body === 'object' && body !== null && 'driverId' in body
+    ? replayDriverToken(body.driverId) : undefined;
+  if (typeof body !== 'object' || body === null || !token ||
       !('text' in body) || typeof body.text !== 'string' ||
       !body.text.trim() || body.text.trim().length > 500 ||
       ('timeZone' in body && !isTimeZone(body.timeZone))) {
@@ -25,7 +26,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const started = performance.now();
-  const result = await readDriverBackend(body.token, ({type, payload}) => {
+  const result = await readDriverBackend(token, ({type, payload}) => {
     if (type === 'assistant_message' && typeof payload === 'object' &&
         payload !== null && 'text' in payload && typeof payload.text === 'string' &&
         'speak' in payload && typeof payload.speak === 'boolean') {
