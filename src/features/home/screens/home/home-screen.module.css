@@ -1,0 +1,250 @@
+.shell {
+  inline-size: min(1160px, calc(100% - 32px));
+  margin-inline: auto;
+}
+
+.top {
+  border-block-end: 1px solid var(--dashboard-line);
+  background: #111824;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-block-size: 64px;
+}
+
+.brand strong {
+  font-size: 1.5rem;
+  letter-spacing: -0.06em;
+}
+
+.brand strong span {
+  color: var(--dashboard-accent);
+}
+
+.product {
+  border-inline-start: 1px solid var(--dashboard-line);
+  padding-inline-start: 1rem;
+  color: var(--dashboard-muted);
+}
+
+.screen {
+  display: grid;
+  gap: 1.25rem;
+  padding-block: clamp(1.5rem, 5vw, 2.5rem);
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.heading h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3rem);
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+}
+
+.connection,
+.shiftStatus {
+  inline-size: fit-content;
+  margin: 0;
+  padding: 0.3125rem 0.625rem;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 20px;
+  color: var(--dashboard-accent);
+  font-size: 0.875rem;
+}
+
+.available,
+.shiftStatus[data-active='true'] {
+  color: var(--dashboard-success);
+}
+
+.unavailable {
+  color: var(--dashboard-danger);
+}
+
+.driverPanel,
+.shiftColumn {
+  display: grid;
+  gap: 1.25rem;
+  align-items: start;
+  min-inline-size: 0;
+}
+
+.shiftPanel {
+  display: grid;
+  gap: 0.75rem;
+  inline-size: 100%;
+  max-inline-size: 380px;
+  padding: clamp(0.875rem, 4vw, 1.375rem);
+}
+
+.shiftPanel,
+.ordersFeed {
+  min-inline-size: 0;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 16px;
+  background: var(--dashboard-surface);
+}
+
+.shiftPanel h2,
+.ordersFeed h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.shiftPanel form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.shiftPanel label {
+  margin-block-start: 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.shiftPanel input,
+.shiftPanel button {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 0.5625rem 0.8125rem;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  background: var(--dashboard-inset);
+  color: inherit;
+  font: inherit;
+}
+
+.shiftPanel input {
+  font: 0.875rem var(--dashboard-mono);
+}
+
+.shiftPanel button {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.shiftPanel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.shiftPanel :focus-visible {
+  outline: 2px solid var(--dashboard-accent);
+  outline-offset: 2px;
+}
+
+.shiftPanel .primaryButton {
+  border-color: transparent;
+  background: var(--dashboard-accent);
+  color: #121c31;
+}
+
+.shiftPanel .secondaryButton {
+  background: transparent;
+}
+
+.shiftPanel .endShiftButton {
+  background: transparent;
+  color: var(--dashboard-danger);
+}
+
+.shiftPanel .endShiftButton:hover:not(:disabled) {
+  background: #362632;
+}
+
+.zone,
+.shiftPanel .unavailable,
+.feedMessage {
+  margin: 0;
+}
+
+.zone,
+.feedMessage {
+  color: var(--dashboard-muted);
+  font-size: 0.875rem;
+}
+
+.zone strong {
+  color: var(--dashboard-accent);
+  font-family: var(--dashboard-mono);
+}
+
+.ordersFeed h2 {
+  padding: 0.875rem 1rem;
+  border-block-end: 1px solid var(--dashboard-line);
+}
+
+.feedMessage {
+  padding: 0.875rem 1rem;
+}
+
+.feedMessage.unavailable {
+  color: var(--dashboard-danger);
+}
+
+.ordersList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.875rem 1rem;
+  list-style: none;
+}
+
+.ordersGroup {
+  grid-column: 1 / -1;
+}
+
+.ordersGroup:not(:first-child) {
+  padding-block-start: 0.875rem;
+  border-block-start: 1px solid var(--dashboard-line);
+}
+
+.ordersGroup h3 {
+  margin: 0;
+  color: var(--dashboard-muted);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+@media (min-width: 56rem) {
+  .driverPanel[data-connected='true'] {
+    grid-template-columns: minmax(16rem, 19rem) minmax(0, 1fr);
+  }
+}
+
+.voicePanel {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.voiceActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.voicePanel p {
+  margin: 0;
+}
+
+.voicePanel textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.5rem;
+}

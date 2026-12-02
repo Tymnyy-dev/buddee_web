@@ -1,0 +1,14 @@
+services:
+  frontend:
+    build: .
+    environment:
+      BUDDEE_BACKEND_URL: "${BUDDEE_BACKEND_URL:-http://backend:8080}"
+    ports:
+      - "${BUDDEE_FRONTEND_BIND:-127.0.0.1}:${BUDDEE_FRONTEND_PORT:-3000}:3000"
+    networks:
+      - buddee
+
+networks:
+  buddee:
+    external: true
+    name: "${BUDDEE_NETWORK:-buddee_shared}"

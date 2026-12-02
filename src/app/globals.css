@@ -1,0 +1,22 @@
+:root {
+  color-scheme: dark;
+  color: #ecf2fb;
+  background: #0d1119;
+  font-family: Inter, system-ui, sans-serif;
+  --dashboard-line: #303b4f;
+  --dashboard-muted: #a5b1c7;
+  --dashboard-accent: #98b9ff;
+  --dashboard-surface: #151d2b;
+  --dashboard-inset: #0d1420;
+  --dashboard-success: #83e7ba;
+  --dashboard-danger: #ffa8ad;
+  --dashboard-mono: ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
