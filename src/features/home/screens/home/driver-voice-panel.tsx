@@ -207,11 +207,12 @@ export function DriverVoicePanel(props: VoiceProps) {
     session.current?.setConfirmationOnly(Boolean(text.trim()));
   }
 
-  function stopListening(keepContext = false) {
+  function stopListening(keepContext = false, keepModels = false) {
     operation.current?.abort();
     operation.current = null;
-    session.current?.close(keepContext);
-    if (!keepContext) session.current = null;
+    if (keepModels) session.current?.suspend(keepContext);
+    else session.current?.close(keepContext);
+    if (!keepContext && !keepModels) session.current = null;
     voiceSnapshot.current = null;
     setPhase(undefined);
     setListening(undefined);
@@ -280,7 +281,7 @@ export function DriverVoicePanel(props: VoiceProps) {
 
   const onVisibility = useEffectEvent(() => {
     if (document.hidden) {
-      stopListening(!manuallyPaused.current);
+      stopListening(!manuallyPaused.current, true);
     } else if (!manuallyPaused.current) {
       startListening(prepareVoiceInput(!session.current));
     }
@@ -319,7 +320,7 @@ export function DriverVoicePanel(props: VoiceProps) {
   function toggleListening() {
     manuallyPaused.current = !manuallyPaused.current;
     if (manuallyPaused.current) {
-      stopListening();
+      stopListening(false, true);
       setPaused(true);
     } else {
       setPaused(false);
