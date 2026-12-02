@@ -20,6 +20,9 @@ export type VoiceSelection = Record<VoiceModelKind, string>;
 export const voiceModels: Record<VoiceModelKind, readonly VoiceModelOption[]> = {
   vosk: [
     {id: 'vosk-model-small-ru-0.22', label: 'Vosk 0.22', size: '45 МБ', note: 'Основная'},
+    {id: 'vosk-model-small-ru-0.4', label: 'Vosk 0.4', size: '40 МБ', note: 'Компактная'},
+    {id: 'vosk-model-small-ru-0.15', label: 'Vosk 0.15', size: '42 МБ', note: 'Старая'},
+    {id: 'vosk-model-small-ru-0.3', label: 'Vosk 0.3', size: '40 МБ', note: 'Компактная'},
   ],
   whisper: [
     {id: 'ggml-tiny-q5_1', label: 'Whisper tiny', size: '31 МБ', note: 'Быстрая'},

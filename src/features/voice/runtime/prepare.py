@@ -22,6 +22,9 @@ WHISPER_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
 # Model ids match the ids in src/features/voice/models.ts.
 VOSK = {
     "vosk-model-small-ru-0.22": "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4",
+    "vosk-model-small-ru-0.4": "7a12c021d04a359ec07dc582bb3203dd3c225ade3c5598958458c5f973b44811",
+    "vosk-model-small-ru-0.15": "09157fb0d7e63fcf387bf35480248eafea40d4f516c4cbf8bb001da82fce7303",
+    "vosk-model-small-ru-0.3": "6ac5e422fe49c92eeefb0409fffd1c152b8b7c2fc6b3eb383ce5ba0cb3719a69",
 }
 WHISPER = {
     "ggml-tiny-q5_1": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
