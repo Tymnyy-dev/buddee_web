@@ -2,8 +2,8 @@
 import type * as Ort from 'onnxruntime-web';
 
 type WorkerRequest =
-  | {type: 'loadWhisper'}
-  | {type: 'loadPiper'}
+  | {type: 'loadWhisper'; model: string}
+  | {type: 'loadPiper'; voice: string}
   | {type: 'transcribe'; audio: Float32Array}
   | {type: 'speak'; text: string};
 
@@ -101,9 +101,9 @@ function withWhisperBuffer<T>(
   }
 }
 
-async function loadWhisper() {
+async function loadWhisper(model: string) {
   worker.importScripts(asset('whisper.js'));
-  const data = await download('ggml-tiny-q5_1.bin');
+  const data = await download(`${model}.bin`);
   const runtime = await createBuddeeWhisper({locateFile: asset});
   withWhisperBuffer(runtime, data, (address) => runtime.loadModel(address, data.length));
   whisper = runtime;
@@ -134,21 +134,21 @@ function readVoiceConfig(value: unknown): VoiceConfig {
 
 let piperLoading: Promise<void> | undefined;
 
-function loadPiper() {
-  piperLoading ??= initPiper().catch((error: unknown) => {
+function loadPiper(voice: string) {
+  piperLoading ??= initPiper(voice).catch((error: unknown) => {
     piperLoading = undefined;
     throw error;
   });
   return piperLoading;
 }
 
-async function initPiper() {
+async function initPiper(voice: string) {
   worker.importScripts(asset('ort.wasm.min.js'), asset('piper_phonemize.js'));
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.wasmPaths = root.href;
   const [model, configText] = await Promise.all([
-    download('ru_RU-denis-medium.onnx'),
-    fetchAsset('ru_RU-denis-medium.onnx.json').then((response) => {
+    download(`${voice}.onnx`),
+    fetchAsset(`${voice}.onnx.json`).then((response) => {
       if (!response.ok) throw new Error('Missing Piper voice configuration');
       return response.text();
     }),
@@ -170,8 +170,7 @@ async function initPiper() {
 }
 
 async function speak(text: string) {
-  await loadPiper();
-  if (!piper || !phonemizer) throw new Error('Piper unavailable');
+  if (!piper || !phonemizer) throw new Error('Piper is not loaded');
   const {config, session} = piper;
   phonemeIds = [];
   phonemizer.callMain([
@@ -196,11 +195,11 @@ worker.onmessage = async ({data}: MessageEvent<WorkerRequest>) => {
   try {
     switch (data.type) {
       case 'loadWhisper':
-        await loadWhisper();
+        await loadWhisper(data.model);
         worker.postMessage({value: true});
         break;
       case 'loadPiper':
-        await loadPiper();
+        await loadPiper(data.voice);
         worker.postMessage({value: true});
         break;
       case 'transcribe': {

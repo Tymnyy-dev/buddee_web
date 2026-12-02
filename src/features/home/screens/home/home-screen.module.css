@@ -248,3 +248,21 @@
   font: inherit;
   padding: 0.5rem;
 }
+
+.voiceModels {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.voiceModels label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.voiceModels select {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.5rem;
+}

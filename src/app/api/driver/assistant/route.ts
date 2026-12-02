@@ -24,6 +24,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({error: 'invalid_request'}, {status: 400, headers});
   }
 
+  const started = performance.now();
   const result = await readDriverBackend(body.token, ({type, payload}) => {
     if (type === 'assistant_message' && typeof payload === 'object' &&
         payload !== null && 'text' in payload && typeof payload.text === 'string' &&
@@ -42,5 +43,6 @@ export async function POST(request: Request): Promise<Response> {
     const statuses = {unauthorized: 401, rejected: 409, unavailable: 502};
     return Response.json(result, {status: statuses[result.error], headers});
   }
-  return Response.json(result, {headers});
+  const timing = `backend;dur=${Math.round(performance.now() - started)}`;
+  return Response.json(result, {headers: {...headers, 'Server-Timing': timing}});
 }

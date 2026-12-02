@@ -2,6 +2,7 @@
 import concurrent.futures
 import gzip
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -14,29 +15,68 @@ import zipfile
 RUNTIME = Path(__file__).resolve().parent
 PROJECT = RUNTIME.parents[3]
 OUTPUT = PROJECT / "public" / "voice" / "v1"
-VOICE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/denis/medium/"
-ARTIFACTS = {
-    "vosk.zip": (
-        "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip",
-        "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4",
-    ),
-    "ggml-tiny-q5_1.bin": (
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin",
-        "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
-    ),
-    "ru_RU-denis-medium.onnx": (
-        VOICE + "ru_RU-denis-medium.onnx",
+PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/"
+VOSK_BASE = "https://alphacephei.com/vosk/models/"
+WHISPER_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+
+# Model ids match the ids in src/features/voice/models.ts.
+VOSK = {
+    "vosk-model-small-ru-0.22": "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4",
+}
+WHISPER = {
+    "ggml-tiny-q5_1": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+    "ggml-base-q5_1": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+    "ggml-small-q5_1": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+}
+# voice: (model checksum, configuration checksum)
+PIPER = {
+    "ru_RU-denis-medium": (
         "15fab56e11a097858ee115545d0f697fc2a316c41a291a5362349fb870411b0a",
-    ),
-    "ru_RU-denis-medium.onnx.json": (
-        VOICE + "ru_RU-denis-medium.onnx.json",
         "831c860dac0b5073eaa81610a0a638ec23d90a6cf8e5f871b4485c2cec3767c8",
     ),
+    "ru_RU-dmitri-medium": (
+        "f073356ebc4bd0f80c5af58df2953a5988bd5bdab1eb38635ce960b071fbefcb",
+        "667ef3117bc642c2892dff7690d8bdc8ca4228aeaa783b2dc1416df632855e0d",
+    ),
+    "ru_RU-ruslan-medium": (
+        "72a5f88e0b20928064eb45d88e1daa21f8af62d18613580d32cbb4aed48dcf7f",
+        "706a4fb17bc304abd07809b552deae615e64dcbffbfbd09854ba37ca59e88117",
+    ),
+    "ru_RU-irina-medium": (
+        "8ff38212d23da300bbe3705c645e6e5b9475f0bfde01558eb17813e22acaaaaa",
+        "c2ec28bb38e2b59e93b959b3e40348c1afebbd272f30fed5d41205d08e98a9d7",
+    ),
+}
+DEFAULTS = {
+    "vosk": ["vosk-model-small-ru-0.22"],
+    "whisper": ["ggml-tiny-q5_1"],
+    "piper": ["ru_RU-denis-medium"],
+}
+
+ARTIFACTS = {
     "whisper-source.tar.gz": (
         "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.8.2",
         "bcee25589bb8052d9e155369f6759a05729a2022d2a8085c1aa4345108523077",
     ),
 }
+for _name, _digest in VOSK.items():
+    ARTIFACTS[_name + ".zip"] = (VOSK_BASE + _name + ".zip", _digest)
+for _name, _digest in WHISPER.items():
+    ARTIFACTS[_name + ".bin"] = (WHISPER_BASE + _name + ".bin", _digest)
+for _name, (_model, _config) in PIPER.items():
+    _voice = _name.split("-")[1]
+    ARTIFACTS[_name + ".onnx"] = (f"{PIPER_BASE}{_voice}/medium/{_name}.onnx", _model)
+    ARTIFACTS[_name + ".onnx.json"] = (f"{PIPER_BASE}{_voice}/medium/{_name}.onnx.json", _config)
+
+
+def selected_models():
+    """BUDDEE_VOICE_PROFILE=light prepares only the default models, full prepares all."""
+    profile = os.environ.get("BUDDEE_VOICE_PROFILE", "full")
+    if profile == "light":
+        return DEFAULTS
+    if profile != "full":
+        raise ValueError("BUDDEE_VOICE_PROFILE must be full or light")
+    return {"vosk": list(VOSK), "whisper": list(WHISPER), "piper": list(PIPER)}
 
 
 def sha256(path):
@@ -81,8 +121,8 @@ def copy_runtime(output):
         shutil.copyfile(node_modules / "@diffusionstudio" / "piper-wasm" / "build" / name, output / name)
 
 
-def pack_vosk(archive, work, output):
-    model = work / "vosk-model-small-ru-0.22"
+def pack_vosk(archive, work, output, name):
+    model = work / name
     with zipfile.ZipFile(archive) as source:
         source.extractall(work)
     with (output / f"{model.name}.tar.gz").open("wb") as file:
@@ -116,18 +156,27 @@ def main():
     cache = Path(os.environ.get("BUDDEE_VOICE_DOWNLOAD_CACHE",
                                 Path.home() / ".cache" / "buddee-voice"))
     cache.mkdir(parents=True, exist_ok=True)
+    models = selected_models()
+    names = ["whisper-source.tar.gz"]
+    names += [name + ".zip" for name in models["vosk"]]
+    names += [name + ".bin" for name in models["whisper"]]
+    for name in models["piper"]:
+        names += [name + ".onnx", name + ".onnx.json"]
     with tempfile.TemporaryDirectory(prefix="buddee-voice-") as directory:
         work = Path(directory)
         assets = work / "assets"
         assets.mkdir()
         with concurrent.futures.ThreadPoolExecutor() as pool:
-            downloads = {name: pool.submit(download, cache, name) for name in ARTIFACTS}
+            downloads = {name: pool.submit(download, cache, name) for name in names}
             whisper = pool.submit(lambda: build_whisper(downloads["whisper-source.tar.gz"].result(), work))
             copy_runtime(assets)
-            pack_vosk(downloads["vosk.zip"].result(), work, assets)
-            for name in ("ggml-tiny-q5_1.bin", "ru_RU-denis-medium.onnx", "ru_RU-denis-medium.onnx.json"):
-                shutil.copyfile(downloads[name].result(), assets / name)
+            for name in models["vosk"]:
+                pack_vosk(downloads[name + ".zip"].result(), work, assets, name)
+            for name in names:
+                if name.endswith((".bin", ".onnx", ".onnx.json")):
+                    shutil.copyfile(downloads[name].result(), assets / name)
             whisper.result()
+        (assets / "models.json").write_text(json.dumps(models, indent=2) + "\n")
         OUTPUT.mkdir(parents=True, exist_ok=True)
         for asset in assets.iterdir():
             temp = OUTPUT / (asset.name + ".tmp")

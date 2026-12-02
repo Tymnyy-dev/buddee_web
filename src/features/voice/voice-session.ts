@@ -1,14 +1,24 @@
 import type {KaldiRecognizer, Model} from 'vosk-browser';
+import {voiceMark, voiceSpan} from './metrics';
+import {defaultSelection, modelFiles, voiceRoot} from './models';
+import type {VoiceSelection} from './models';
+import {loadPhrase, savePhrase} from './speech-store';
+import type {SpeechClip} from './speech-store';
 import {commandGrammar, confirmationGrammar, startsWithWakeWord, stripWakeWord} from './commands';
 
 export type VoiceProgress = (percent: number) => void;
 
-const root = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/voice/v1/`;
+const root = voiceRoot;
 const sampleRate = 16000;
 /** Models stay in memory this long after listening stops, then they are released. */
 const idleModelTimeout = 10 * 60 * 1000;
 const speechCacheSize = 30;
 const minSentenceLength = 24;
+/** Silence after speech that ends a request. */
+const silenceTail = 0.9;
+const minSpeechEnergy = 1e-4;
+const maxSpeechEnergy = 3e-3;
+const noiseMargin = 4;
 
 /** Splits text into sentences for synthesis, merging very short pieces. */
 function splitSentences(text: string) {
@@ -26,7 +36,6 @@ function splitSentences(text: string) {
   return parts;
 }
 
-type SpeechClip = {pcm: Float32Array; sampleRate: number};
 
 
 type PendingJob = {
@@ -168,9 +177,38 @@ export class VoiceSession {
   private confirmationOnly = false;
   private muted = false;
   private transcribing = false;
+  private noiseFloor = minSpeechEnergy / noiseMargin;
   private generation = 0;
 
-  constructor(private readonly progress: VoiceProgress) {}
+  constructor(
+    private readonly progress: VoiceProgress,
+    private models: VoiceSelection = defaultSelection,
+  ) {}
+
+  /**
+   * Switches models. Only the engines whose model changed are released; they
+   * load the new model the next time `start()` runs or speech is requested.
+   */
+  setModels(models: VoiceSelection) {
+    const previous = this.models;
+    this.models = models;
+    if (models.vosk !== previous.vosk) {
+      this.suspendVosk();
+      this.vosk?.terminate();
+      this.vosk = undefined;
+    }
+    if (models.whisper !== previous.whisper) {
+      this.whisper?.close();
+      this.whisper = undefined;
+      this.warmup = undefined;
+    }
+    if (models.piper !== previous.piper) {
+      this.piper?.close();
+      this.piper = undefined;
+      this.piperWarmup = undefined;
+      this.speechCache.clear();
+    }
+  }
 
   async unlock() {
     this.context ??= new AudioContext();
@@ -180,6 +218,7 @@ export class VoiceSession {
   async start(input: VoiceInput, listener: Listener) {
     const generation = ++this.generation;
     this.cancelIdleRelease();
+    voiceMark('start');
     this.listener = listener;
     listener.status('loading');
     this.context ??= input.context;
@@ -200,6 +239,7 @@ export class VoiceSession {
     if (!context?.audioWorklet) throw new Error('AudioWorklet unavailable');
     await Promise.all([context.audioWorklet.addModule(root + 'capture.worklet.js'), this.loadVosk(generation)]);
     if (generation !== this.generation) return;
+    voiceSpan('Микрофон и Vosk готовы', 'start');
     this.source = context.createMediaStreamSource(stream);
     this.capture = new AudioWorkletNode(context, 'buddee-capture', {
       channelCount: 1, channelCountMode: 'explicit', numberOfOutputs: 0,
@@ -231,7 +271,7 @@ export class VoiceSession {
     this.vosk = undefined;
     const {Model} = await import('vosk-browser');
     if (generation !== this.generation) return;
-    const model = new Model(location.origin + root + 'vosk-model-small-ru-0.22.tar.gz', -1);
+    const model = new Model(location.origin + root + modelFiles(this.models).vosk, -1);
     this.vosk = model;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -256,8 +296,10 @@ export class VoiceSession {
   private async loadWhisper() {
     const worker = new InferenceWorker(() => {});
     this.whisper = worker;
+    voiceMark('whisper-load');
     try {
-      await worker.run({type: 'loadWhisper'});
+      await worker.run({type: 'loadWhisper', model: this.models.whisper});
+      voiceSpan('Whisper загружен', 'whisper-load');
     } catch (error) {
       worker.close();
       if (this.whisper === worker) {
@@ -275,8 +317,10 @@ export class VoiceSession {
 
   private async loadPiper() {
     const worker = this.piper ??= new InferenceWorker(this.progress);
+    voiceMark('piper-load');
     try {
-      await worker.run({type: 'loadPiper'});
+      await worker.run({type: 'loadPiper', voice: this.models.piper});
+      voiceSpan('Piper загружен', 'piper-load');
     } catch (error) {
       if (this.piper === worker) {
         worker.close();
@@ -332,6 +376,7 @@ export class VoiceSession {
         samples.set(part, length);
         length += part.length;
       }
+      voiceMark('wake');
       this.request = {samples, length, wakeEnd: length};
       if (stripWakeWord(text).replaceAll('[unk]', '').trim()) this.request.speechEnd = length;
       this.suspendVosk();
@@ -343,6 +388,22 @@ export class VoiceSession {
     }
   }
 
+  private measureEnergy(pcm: Float32Array) {
+    let energy = 0;
+    for (const sample of pcm) energy += sample * sample;
+    return energy / pcm.length;
+  }
+
+  /** Follows the quietest recent level, so background noise raises the speech threshold. */
+  private trackNoise(pcm: Float32Array) {
+    const energy = this.measureEnergy(pcm);
+    this.noiseFloor = energy < this.noiseFloor ? energy : this.noiseFloor * 1.002 + 1e-9;
+  }
+
+  private speechThreshold() {
+    return Math.min(maxSpeechEnergy, Math.max(minSpeechEnergy, this.noiseFloor * noiseMargin));
+  }
+
   private accept(pcm: Float32Array) {
     if (this.muted || this.transcribing || !pcm.length) return;
     const request = this.request;
@@ -351,13 +412,12 @@ export class VoiceSession {
       request.samples.set(part, request.length);
       request.length += part.length;
       const elapsed = request.length - request.wakeEnd;
-      let energy = 0;
-      for (const sample of part) energy += sample * sample;
-      if (elapsed >= sampleRate / 4 && energy > part.length * 0.00010) {
+      const speech = this.measureEnergy(part) > this.speechThreshold();
+      if (elapsed >= sampleRate / 4 && speech) {
         request.speechEnd = request.length;
       }
       if (request.speechEnd !== undefined &&
-          (request.length - request.speechEnd >= 1.2 * sampleRate || elapsed >= 20 * sampleRate)) {
+          (request.length - request.speechEnd >= silenceTail * sampleRate || elapsed >= 20 * sampleRate)) {
         void this.transcribeRequest(request);
       } else if (request.speechEnd === undefined && elapsed >= 5 * sampleRate) {
         this.request = undefined;
@@ -367,6 +427,7 @@ export class VoiceSession {
       return;
     }
     if (!this.recognizer) return;
+    this.trackNoise(pcm);
     this.recent.push(pcm);
     this.recentLength += pcm.length;
     while (this.recentLength > 2 * sampleRate) this.recentLength -= this.recent.shift()!.length;
@@ -377,6 +438,8 @@ export class VoiceSession {
     const generation = this.generation;
     this.request = undefined;
     this.transcribing = true;
+    voiceMark('record-end');
+    voiceSpan('Запись запроса', 'wake', 'record-end');
     this.listener?.status('recognizing');
     try {
       this.preloadWhisper();
@@ -385,6 +448,7 @@ export class VoiceSession {
       const pcm = request.samples.slice(0, Math.min(request.length, request.speechEnd! + sampleRate / 4));
       const value = await this.whisper.run({type: 'transcribe', audio: pcm}, [pcm.buffer]);
       if (generation !== this.generation) return;
+      voiceSpan('Whisper распознал', 'record-end');
       if (typeof value !== 'string') throw new Error('Invalid Whisper result');
       const text = stripWakeWord(value);
       if (text) {
@@ -408,13 +472,29 @@ export class VoiceSession {
     }
   }
 
-  private async synthesize(worker: InferenceWorker, sentence: string): Promise<SpeechClip> {
-    const cached = this.speechCache.get(sentence);
+  private remember(sentence: string, clip: SpeechClip) {
+    this.speechCache.delete(sentence);
+    this.speechCache.set(sentence, clip);
+    if (this.speechCache.size > speechCacheSize) {
+      this.speechCache.delete(this.speechCache.keys().next().value!);
+    }
+  }
+
+  /** Returns the Piper worker once its model is ready. */
+  private async piperWorker() {
+    this.preloadPiper();
+    await this.piperWarmup;
+    if (!this.piper) throw new Error('Piper unavailable');
+    return this.piper;
+  }
+
+  private async synthesize(sentence: string): Promise<SpeechClip> {
+    const cached = this.speechCache.get(sentence) ?? await loadPhrase(this.models.piper, sentence);
     if (cached) {
-      this.speechCache.delete(sentence);
-      this.speechCache.set(sentence, cached);
+      this.remember(sentence, cached);
       return cached;
     }
+    const worker = await this.piperWorker();
     const result = await worker.run({type: 'speak', text: sentence});
     if (typeof result !== 'object' || result === null ||
         !('pcm' in result) || !(result.pcm instanceof Float32Array) ||
@@ -422,10 +502,8 @@ export class VoiceSession {
       throw new Error('Invalid speech audio');
     }
     const clip = {pcm: result.pcm, sampleRate: result.sampleRate};
-    this.speechCache.set(sentence, clip);
-    if (this.speechCache.size > speechCacheSize) {
-      this.speechCache.delete(this.speechCache.keys().next().value!);
-    }
+    this.remember(sentence, clip);
+    void savePhrase(this.models.piper, sentence, clip);
     return clip;
   }
 
@@ -438,18 +516,16 @@ export class VoiceSession {
     this.request = undefined;
     this.listener?.partial('');
     this.suspendVosk();
-    let worker: InferenceWorker | undefined;
+    voiceMark('speak-start');
     try {
       this.preloadPiper();
-      await this.piperWarmup;
-      if (generation !== this.generation) return;
-      worker = this.piper;
-      if (!worker) throw new Error('Piper unavailable');
       let last: AudioBufferSourceNode | undefined;
       let startAt = 0;
+      let first = true;
       for (const sentence of splitSentences(text)) {
-        const clip = await this.synthesize(worker, sentence);
+        const clip = await this.synthesize(sentence);
         if (generation !== this.generation) return;
+        if (first) voiceSpan('Синтез первого предложения', 'speak-start');
         const buffer = context.createBuffer(1, clip.pcm.length, clip.sampleRate);
         buffer.getChannelData(0).set(clip.pcm);
         const source = context.createBufferSource();
@@ -462,6 +538,12 @@ export class VoiceSession {
         };
         startAt = Math.max(startAt, context.currentTime + 0.02);
         source.start(startAt);
+        if (first) {
+          first = false;
+          voiceMark('first-audio');
+          voiceSpan('Озвучка: до первого звука', 'speak-start', 'first-audio');
+          voiceSpan('Конец записи → первый звук', 'record-end', 'first-audio');
+        }
         startAt += buffer.duration;
         last = source;
       }
@@ -475,8 +557,8 @@ export class VoiceSession {
       await new Promise((resolve) => setTimeout(resolve, 250));
     } catch (error) {
       this.stopPlayback();
-      if (worker && this.piper === worker) {
-        worker.close();
+      if (this.piper) {
+        this.piper.close();
         this.piper = undefined;
         this.piperWarmup = undefined;
       }
