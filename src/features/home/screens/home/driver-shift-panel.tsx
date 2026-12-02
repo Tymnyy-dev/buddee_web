@@ -11,6 +11,8 @@ import {DriverVoicePanel} from './driver-voice-panel';
 import {DriverOrdersFeed} from './driver-orders-feed';
 import styles from './home-screen.module.css';
 
+const endpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/driver/shift`;
+
 const errorMessages: Record<number, string> = {
   400: 'Проверьте формат токена водителя.',
   401: 'Токен водителя не принят. Проверьте его и попробуйте снова.',
@@ -40,7 +42,7 @@ export function DriverShiftPanel() {
     setError('');
 
     try {
-      const response = await fetch('/api/driver/shift', {
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({type, token}),

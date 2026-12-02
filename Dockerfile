@@ -6,6 +6,7 @@ COPY package.json pnpm-lock.yaml ./
 RUN corepack pnpm install --frozen-lockfile
 
 COPY . .
+ARG NEXT_PUBLIC_BUDDEE_BASE_PATH=
 RUN mkdir -p public && NEXT_STANDALONE=1 corepack pnpm build
 
 FROM node:22-bookworm-slim AS runtime

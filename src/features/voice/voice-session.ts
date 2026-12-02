@@ -3,7 +3,7 @@ import {commandGrammar, confirmationGrammar, startsWithWakeWord, stripWakeWord} 
 
 export type VoiceProgress = (percent: number) => void;
 
-const root = '/voice/v1/';
+const root = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/voice/v1/`;
 const sampleRate = 16000;
 
 
@@ -359,8 +359,9 @@ export class VoiceSession {
     this.request = undefined;
     this.listener?.partial('');
     this.suspendVosk();
-    const worker = this.piper ??= new InferenceWorker(this.progress);
+    let worker: InferenceWorker | undefined;
     try {
+      worker = this.piper ??= new InferenceWorker(this.progress);
       const result = await worker.run({type: 'speak', text});
       if (generation !== this.generation) return;
       if (typeof result !== 'object' || result === null ||
@@ -383,9 +384,13 @@ export class VoiceSession {
         source.start();
       });
       await new Promise((resolve) => setTimeout(resolve, 250));
+    } catch (error) {
+      if (this.piper === worker) {
+        worker?.close();
+        this.piper = undefined;
+      }
+      throw error;
     } finally {
-      worker.close();
-      if (this.piper === worker) this.piper = undefined;
       if (generation === this.generation) {
         this.muted = false;
         this.resumeVosk();

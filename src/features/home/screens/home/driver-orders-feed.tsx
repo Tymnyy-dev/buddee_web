@@ -8,6 +8,8 @@ import {hasOfferDeadlinePassed, readOrStartOfferDeadline} from './driver-offer-t
 import {DriverOrderCard} from './driver-order-card';
 import styles from './home-screen.module.css';
 
+const endpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/driver/orders`;
+
 const refreshIntervalMs = 5000;
 const timeoutRetryMs = 5000;
 
@@ -30,7 +32,7 @@ function postOfferAction(
   action: 'accept' | 'hide',
   price?: number,
 ) {
-  return fetch('/api/driver/orders', {
+  return fetch(endpoint, {
     method: 'POST',
     headers: {
       Authorization: 'Bearer ' + token,
@@ -121,7 +123,7 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
       }
 
       if (expired.length > 0) {
-        void fetch('/api/driver/orders', {
+        void fetch(endpoint, {
           method: 'POST',
           headers: {
             Authorization: 'Bearer ' + token,
@@ -157,7 +159,7 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
 
     async function refresh() {
       try {
-        const response = await fetch('/api/driver/orders', {
+        const response = await fetch(endpoint, {
           method: 'POST',
           headers: {
             Authorization: 'Bearer ' + token,

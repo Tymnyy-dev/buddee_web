@@ -21,6 +21,14 @@ Buddee Web — мобильное веб-приложение для водит�
 - Перед завершением запускай `corepack pnpm lint` и `corepack pnpm typecheck`. Для изменений маршрутов и конфигурации также запускай `corepack pnpm build`.
 - Для изменений интерфейса проверяй затронутые экраны на ширине 320 и 390 px.
 
+## Деплой на tymnyy
+
+1. По запросу на деплой в https://tymnyy.tw1.ru/web подключись по SSH к `root@tymnyy.tw1.ru`. Публичный фронтенд — проект Compose `buddee_web_subpath` в `/opt/buddee/buddee_web`. Nginx направляет `/web` на `127.0.0.1:3001`. Обновляй этот проект. Сборку на порту 3000 и бэкенд обновляй только по соответствующему запросу.
+2. Создай на сервере каталог через `mktemp -d /opt/buddee/buddee-web-deploy.XXXXXXXX`. Перенеси исходники нужной версии, Dockerfile, Compose, манифест, lock-файл и конфигурацию сборки. Для деплоя текущих правок переноси файлы из рабочего дерева. Исключи `.env*`, `.git`, `node_modules` и `.next`. Включи `public/voice/v1`. Если файлы голосовых моделей на сервере совпадают по SHA-256, скопируй их в staging с сервера.
+3. В staging собери образ командой `docker build --build-arg NEXT_PUBLIC_BUDDEE_BASE_PATH=/web -t buddee-web-subpath:<метка> .`. Перед переключением сохрани текущий образ контейнера `buddee_web_subpath-frontend-1` под тегом `buddee_web_subpath-frontend:rollback-<метка>`. Сохрани копию исходников сервера, если будешь их обновлять.
+4. Пометь новый образ как `buddee_web_subpath-frontend:latest`. Выполни в `/opt/buddee/buddee_web` команду `BUDDEE_FRONTEND_PORT=3001 NEXT_PUBLIC_BUDDEE_BASE_PATH=/web docker compose -p buddee_web_subpath up -d --no-build --no-deps --force-recreate frontend`.
+5. После запуска проверь контейнер, ответ 200 на `https://tymnyy.tw1.ru/web` и `/web/voice/v1/whisper.wasm`, а также ответ 400 на POST пустого JSON в `/web/api/driver/assistant`. Проверь признак задачи в публичной сборке. При сбое верни тег `latest` на образ отката, повтори команду запуска из пункта 4 и проверь сайт снова.
+
 ## Примеры промптов
 
 - «Добавь экран <название> в раздел <раздел>. Компоненты и стили размести рядом с экраном. Опиши критерии готовности и проверь экран на ширине 320 и 390 px».

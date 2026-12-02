@@ -9,6 +9,8 @@ import type {ListeningStatus, VoiceInput} from '@/features/voice/voice-session';
 import type {DriverOrdersHandle, VoiceOffer} from './driver-orders-feed';
 import styles from './home-screen.module.css';
 
+const endpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/driver/assistant`;
+
 type Confirmation =
   | {kind: 'start' | 'end'; message: string}
   | {kind: 'hide' | 'bid'; message: string; offer: VoiceOffer; price?: number};
@@ -163,25 +165,37 @@ export function DriverVoicePanel(props: VoiceProps) {
         orders.current?.refresh();
         return announce('Обновляем заказы.', controller);
       case 'first':
+      case 'selectFirst':
       case 'select': {
-        const offer = command.kind === 'first' ? snapshot[0] :
-          snapshot.find(({number}) => number === command.value);
+        const offer = command.kind === 'select'
+          ? snapshot.find(({number}) => number === command.value)
+          : snapshot[0];
         if (!offer || !available(orders, offer)) {
           return announce('Предложение недоступно. Проверьте список заказов.', controller);
         }
-        if (command.kind === 'select') selected.current = offer;
-        return announce(`${describe(offer)} Цена пассажира — ${offer.offeredPrice} рублей.`, controller);
+        const selecting = command.kind !== 'first';
+        if (selecting) selected.current = offer;
+        const summary = `${describe(offer)} Цена пассажира — ${offer.offeredPrice} рублей.`;
+        return announce(selecting ? `Заказ выбран. ${summary}` : summary, controller);
       }
+      case 'take':
+      case 'takeFirst':
       case 'bid':
       case 'hide': {
-        const offer = selected.current;
-        if (!offer || !available(orders, offer)) {
-          return announce('Сначала выберите доступный заказ по номеру.', controller);
+        const first = command.kind === 'takeFirst';
+        const offer = first ? snapshot[0] : selected.current;
+        if (!current.active || !offer || !available(orders, offer)) {
+          return announce(first ? 'Первое предложение уже недоступно.' :
+            'Сначала выберите доступный заказ по номеру.', controller);
         }
-        const price = command.kind === 'bid' ? command.value : undefined;
-        const prompt = price === undefined ? 'Скрыть заказ?' : `Предложить ${price} рублей?`;
+        const hide = command.kind === 'hide';
+        const price = command.kind === 'bid' ? command.value : offer.offeredPrice;
+        const prompt = hide ? 'Скрыть заказ?' : command.kind === 'bid'
+          ? `Предложить ${price} рублей?`
+          : `Взять заказ за ${price} рублей?`;
         const text = `${prompt} ${describe(offer)}`;
-        setPending({kind: command.kind, offer, price, message: text});
+        setPending(hide ? {kind: 'hide', offer, message: text} :
+          {kind: 'bid', offer, price, message: text});
         return announce(text, controller);
       }
     }
@@ -222,6 +236,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       if (parsed.kind === 'cancel') cancel();
       return;
     }
+    if ((parsed.kind === 'confirm' || parsed.kind === 'cancel') && !pending.current) return;
     const controller = begin();
     if (!controller) return;
     try {
@@ -326,7 +341,7 @@ export function DriverVoicePanel(props: VoiceProps) {
     // Text submission also provides a user gesture for the spoken response.
     void engine().unlock().catch(() => undefined);
     try {
-      const response = await fetch('/api/driver/assistant', {
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({token, text, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}),
@@ -385,7 +400,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       }</p>
       {listening === 'listening' && partial && !phase && <p>{partial}</p>}
       {listening === 'listening' && transcript.trim() && !phase &&
-        <p>Скажите «Подтверждаю» для отправки или «Отмена».</p>}
+        <p>Скажите «да» для отправки или «нет» для отмены.</p>}
       {(listening === 'loading' || phase === 'speaking') && (
         <progress aria-label="Подготовка голосовой модели" max={100} value={percent} />
       )}
@@ -393,6 +408,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       {confirmation && (
         <div className={styles.voiceActions}>
           {message !== confirmation.message && <p>{confirmation.message}</p>}
+          {listening === 'listening' && !phase && <p>Скажите «да» или «нет».</p>}
           <button type="button" disabled={!!phase} onClick={() => void runButton(confirm)}>
             Подтвердить действие
           </button>
@@ -424,11 +440,13 @@ export function DriverVoicePanel(props: VoiceProps) {
           <li>«Начать смену», «Закрыть смену», «Статус смены»</li>
           {active && <>
             <li>«Обновить заказы», «Прочитай первый заказ»</li>
-            <li>«Выбери заказ номер два», «Скрыть выбранный заказ»</li>
-            <li>«Предложить пятьсот рублей»</li>
+            <li>«Выбери первый заказ», «Выбери второй заказ»</li>
+            <li>«Скрыть выбранный заказ»</li>
+            <li>«Взять заказ», «Прими первый заказ»</li>
+            <li>«Предложи пятьсот рублей»</li>
           </>}
           <li>«Бадди, сколько я заработал за смену?»</li>
-          <li>«Подтверждаю», «Отмена»</li>
+          <li>«Да» или «Подтверждаю», «Нет» или «Отмена»</li>
         </ul>
       </details>
     </section>
