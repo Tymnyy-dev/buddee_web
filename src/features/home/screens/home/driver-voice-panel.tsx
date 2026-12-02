@@ -63,6 +63,7 @@ export function DriverVoicePanel(props: VoiceProps) {
   const [percent, setPercent] = useState<number>();
   const [message, setMessage] = useState('');
   const [playbackFailed, setPlaybackFailed] = useState(false);
+  const [canReplay, setCanReplay] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [transcript, setTranscript] = useState('');
 
@@ -109,7 +110,10 @@ export function DriverVoicePanel(props: VoiceProps) {
   async function announce(text: string, controller: AbortController, speak = true) {
     if (controller.signal.aborted) return;
     setMessage(text);
-    if (speak) lastSpeech.current = text;
+    if (speak) {
+      lastSpeech.current = text;
+      setCanReplay(true);
+    }
     if (!speak) return;
     setPhase('speaking');
     setPercent(undefined);
@@ -460,7 +464,8 @@ export function DriverVoicePanel(props: VoiceProps) {
           </button>
         </div>
       )}
-      {playbackFailed && (
+      {playbackFailed && <p role="status">Звук прерван. Нажмите «Повторить озвучку».</p>}
+      {canReplay && (
         <button type="button" disabled={!!phase}
           onClick={() => void runButton(async (controller) => {
             await engine().unlock().catch(() => undefined);

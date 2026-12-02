@@ -1,14 +1,37 @@
+import {driverReplayStream} from '@/features/driver/api/driver-replay-stream';
 import {readDriverBackend} from '@/features/driver/api/driver-backend';
 import {isDriverBid, isDriverOrders} from '@/features/driver/api/driver-orders';
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+function driverToken(request: Request) {
+  return /^Bearer ([A-Za-z0-9_-]{24,})$/i.exec(
+    request.headers.get('Authorization') ?? '',
+  )?.[1];
+}
+
+/** Streams replay snapshots for the authenticated device. */
+export function GET(request: Request): Response {
+  const token = driverToken(request);
+  const headers = {'Cache-Control': 'no-store'};
+  if (!token) return Response.json({error: 'unauthorized'}, {status: 401, headers});
+  try {
+    return new Response(driverReplayStream(token, request.signal), {
+      headers: {
+        ...headers,
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'X-Accel-Buffering': 'no',
+      },
+    });
+  } catch {
+    return Response.json({error: 'unavailable'}, {status: 502, headers});
+  }
+}
+
 /** Reads the live order feed and estimates via the assistant WebSocket. */
 export async function POST(request: Request): Promise<Response> {
   const headers = {'Cache-Control': 'no-store'};
-  const token = /^Bearer ([A-Za-z0-9_-]{24,})$/i.exec(
-    request.headers.get('Authorization') ?? '',
-  )?.[1];
+  const token = driverToken(request);
   if (!token) {
     return Response.json({error: 'unauthorized'}, {status: 401, headers});
   }
@@ -59,7 +82,7 @@ export async function POST(request: Request): Promise<Response> {
         return {error: 'unauthorized'} as const;
       }
       if ('orders' in payload && isDriverOrders(payload.orders)) {
-        return {orders: payload.orders};
+        return {orders: payload.orders, ...('replay' in payload && payload.replay === true ? {replay: true} : {})};
       }
     }
     throw new Error('Invalid assistant order feed');

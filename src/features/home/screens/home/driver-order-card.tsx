@@ -56,15 +56,22 @@ function profitabilityTone(score: number | undefined): string {
 
 /** Presents a priced offer or a compact summary of a sent response. */
 export function DriverOrderCard({
-  order, offerNumber, remainingSeconds, actionsDisabled, onAccept, onHide,
+  order, offerNumber, remainingSeconds, readOnly, actionsDisabled, onAccept, onHide,
 }: {
   order: DriverOrder;
   offerNumber?: number;
   remainingSeconds?: number;
+} & ({
+  readOnly: true;
+  actionsDisabled?: never;
+  onAccept?: never;
+  onHide?: never;
+} | {
+  readOnly?: false;
   actionsDisabled: boolean;
   onAccept: (price: number) => void;
   onHide: () => void;
-}) {
+})) {
   const proposed = order.respondedPrice ?? order.finalPrice;
   if (proposed !== null) {
     return (
@@ -150,7 +157,12 @@ export function DriverOrderCard({
           <strong>{tripDistance}</strong>
         </div>
       </div>
-      {order.status === 'open' && order.offerId != null && (
+      {readOnly && order.distanceKm != null && (
+        <div className={styles.offerDetails}>
+          <span>{formatDistance(order.distanceKm)} до зоны подачи</span>
+        </div>
+      )}
+      {!readOnly && order.status === 'open' && order.offerId != null && (
         <div className={styles.actions}>
           <div className={styles.offerDetails}>
             {order.distanceKm != null && (

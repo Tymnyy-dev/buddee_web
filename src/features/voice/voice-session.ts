@@ -44,7 +44,8 @@ type PendingJob = {
 };
 
 class InferenceWorker {
-  private readonly worker = new Worker(root + 'inference.worker.js');
+  // Version the worker URL when its message format changes.
+  private readonly worker = new Worker(root + 'inference.worker.js?v=2');
   private pending?: PendingJob;
 
   constructor(progress: VoiceProgress) {
@@ -82,10 +83,40 @@ class InferenceWorker {
   }
 }
 
+type VoiceAudioMode = 'auto' | 'playback' | 'play-and-record';
+
+function setAudioMode(type: VoiceAudioMode) {
+  const {audioSession} = navigator as Navigator & {audioSession?: {type: string}};
+  // Safari uses the page's audio session to route microphone and speaker audio.
+  try {
+    if (audioSession && audioSession.type !== type) audioSession.type = type;
+  } catch {
+    // Audio routing is optional in browsers without a writable audio session.
+  }
+}
+
+async function resumeAudio(context: AudioContext) {
+  const running = () => context.state === 'running';
+  if (running()) return;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      context.resume(),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Playback blocked')), 1500);
+      }),
+    ]);
+    if (!running()) throw new Error('Playback blocked');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function requestVoiceMicrophone() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     return Promise.reject(new Error('Microphone unavailable'));
   }
+  setAudioMode('play-and-record');
   return navigator.mediaDevices.getUserMedia({
     audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true},
   });
@@ -118,6 +149,7 @@ export function prepareVoiceInput(openContext = true): VoiceInput {
         stream.getTracks().forEach((track) => track.stop());
       }).catch(() => undefined);
       void context?.close().catch(() => undefined);
+      setAudioMode('auto');
     },
   };
 }
@@ -212,7 +244,7 @@ export class VoiceSession {
 
   async unlock() {
     this.context ??= new AudioContext();
-    if (this.context.state !== 'running') await this.context.resume();
+    await resumeAudio(this.context);
   }
 
   async start(input: VoiceInput, listener: Listener) {
@@ -510,8 +542,11 @@ export class VoiceSession {
   /** Synthesizes sentence by sentence; the next one is prepared while the previous plays. */
   async speak(text: string) {
     const context = this.context;
-    if (!context || context.state !== 'running') throw new Error('Playback blocked');
+    if (!context) throw new Error('Playback blocked');
     const generation = this.generation;
+    setAudioMode(this.stream ? 'play-and-record' : 'playback');
+    await resumeAudio(context);
+    if (generation !== this.generation) return;
     this.muted = true;
     this.request = undefined;
     this.listener?.partial('');
@@ -524,6 +559,8 @@ export class VoiceSession {
       let first = true;
       for (const sentence of splitSentences(text)) {
         const clip = await this.synthesize(sentence);
+        if (generation !== this.generation) return;
+        await resumeAudio(context);
         if (generation !== this.generation) return;
         if (first) voiceSpan('Синтез первого предложения', 'speak-start');
         const buffer = context.createBuffer(1, clip.pcm.length, clip.sampleRate);
@@ -549,13 +586,31 @@ export class VoiceSession {
       }
       if (last) {
         const final = last;
-        await new Promise<void>((resolve) => {
-          if (!this.playback.has(final)) resolve();
-          else final.addEventListener('ended', () => resolve(), {once: true});
+        await new Promise<void>((resolve, reject) => {
+          if (!this.playback.has(final)) {
+            resolve();
+            return;
+          }
+          const ended = () => {
+            context.removeEventListener('statechange', checkState);
+            resolve();
+          };
+          const checkState = () => {
+            if (generation !== this.generation) ended();
+            else if (context.state !== 'running') {
+              final.removeEventListener('ended', ended);
+              context.removeEventListener('statechange', checkState);
+              reject(new Error('Playback interrupted'));
+            }
+          };
+          final.addEventListener('ended', ended, {once: true});
+          context.addEventListener('statechange', checkState);
+          checkState();
         });
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     } catch (error) {
+      if (generation !== this.generation) return;
       this.stopPlayback();
       if (this.piper) {
         this.piper.close();
@@ -622,6 +677,7 @@ export class VoiceSession {
     this.cancelLoad = undefined;
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = undefined;
+    setAudioMode('auto');
     this.source?.disconnect();
     this.source = undefined;
     this.capture?.port.close();

@@ -266,3 +266,60 @@
   font: inherit;
   padding: 0.5rem;
 }
+
+.replaySettings {
+  max-inline-size: 42rem;
+}
+
+.replaySettings label {
+  display: grid;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+
+.replaySettings select {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  background: var(--dashboard-surface);
+  color: inherit;
+}
+
+.replayPages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.replayTimeline {
+  display: grid;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  list-style: none;
+}
+
+.replayTimeline li {
+  display: grid;
+  gap: 0.25rem;
+  padding-block: 0.625rem;
+  border-block-start: 1px solid var(--dashboard-line);
+  overflow-wrap: anywhere;
+}
+
+.replayTimeline time,
+.replayTimeline span {
+  color: var(--dashboard-muted);
+  font-size: 0.875rem;
+}
+
+.replayOlder {
+  margin-block-start: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  background: var(--dashboard-surface);
+  color: inherit;
+  cursor: pointer;
+}

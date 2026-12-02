@@ -6,6 +6,7 @@ import type {DriverOrder} from '@/features/driver/api/driver-orders';
 
 import {hasOfferDeadlinePassed, readOrStartOfferDeadline} from './driver-offer-timer';
 import {DriverOrderCard} from './driver-order-card';
+import {useDriverReplay} from './use-driver-replay';
 import styles from './home-screen.module.css';
 
 const endpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/driver/orders`;
@@ -61,6 +62,8 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
   driverZone: number;
   voiceRef?: Ref<DriverOrdersHandle>;
 }) {
+  const replay = useDriverReplay(endpoint, token);
+  const replaying = replay !== null;
   const [orders, setOrders] = useState<TimedOrder[]>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -86,6 +89,7 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
   ];
 
   useEffect(() => {
+    if (replaying) return;
     let stopped = false;
     function tick() {
       const time = Date.now();
@@ -151,9 +155,10 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
       stopped = true;
       clearInterval(timer);
     };
-  }, [active, orders, token]);
+  }, [active, orders, replaying, token]);
 
   useEffect(() => {
+    if (replaying) return;
     const controller = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -186,6 +191,10 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
           throw new Error('Invalid order feed');
         }
         if (controller.signal.aborted) return;
+        if ('replay' in data && data.replay === true) {
+          refreshTimer = setTimeout(() => void refresh(), refreshIntervalMs);
+          return;
+        }
         const receivedAt = Date.now();
         const {recommended, ordinary} = splitOffers(data.orders);
         if (active) {
@@ -215,7 +224,7 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
       controller.abort();
       clearTimeout(refreshTimer);
     };
-  }, [token, driverZone, active, refreshVersion]);
+  }, [token, driverZone, active, refreshVersion, replaying]);
 
   async function updateOffer(
     order: TimedOrder,
@@ -264,7 +273,7 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
     }
   }
 
-  const numbered = [...recommended, ...ordinary]
+  const numbered = (replaying ? [] : [...recommended, ...ordinary])
     .filter((order): order is TimedOrder & {offerId: string} =>
       active && order.status === 'open' && typeof order.offerId === 'string');
   const numbers = new Map(numbered.map((order, index) => [order.offerId, index + 1]));
@@ -279,6 +288,36 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
         : 'Предложение уже недоступно.';
     },
   }));
+
+  if (replay) {
+    const details = [
+      replay.replay_ts,
+      replay.driver_zone != null ? `Зона ${replay.driver_zone}` : undefined,
+      replay.radius_m != null ? `Радиус ${replay.radius_m} м` : undefined,
+    ].filter(Boolean);
+    return (
+      <section className={styles.ordersFeed} aria-labelledby="orders-title">
+        <h2 id="orders-title">Лента симуляции</h2>
+        {details.length > 0 && <p className={styles.feedMessage}>{details.join(' · ')}</p>}
+        {replay.orders.length === 0 ? (
+          <p className={styles.feedMessage}>
+            {replay.replay_ts ? 'Лента пуста.' : 'Ожидаем первый снимок ленты.'}
+          </p>
+        ) : (
+          <ul className={styles.ordersList}>
+            {replay.orders.map((order, index) => (
+              <DriverOrderCard
+                key={order.offerId ?? `${order.id}:${index}`}
+                order={order}
+                offerNumber={index + 1}
+                readOnly
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className={styles.ordersFeed} aria-labelledby="orders-title">

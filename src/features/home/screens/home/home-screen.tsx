@@ -1,4 +1,4 @@
-import {DriverShiftPanel} from './driver-shift-panel';
+import {ReplayPanel} from './replay-panel';
 import styles from './home-screen.module.css';
 
 /** Displays the driver dashboard and the current backend connection status. */
@@ -16,10 +16,10 @@ export function HomeScreen({backendAvailable}: {backendAvailable: boolean}) {
       </header>
       <main className={`${styles.shell} ${styles.screen}`}>
         <div className={styles.heading}>
-          <h1>Панель водителя</h1>
+          <h1>Симуляция смены</h1>
           <p className={`${styles.connection} ${statusStyle}`}>{status}</p>
         </div>
-        <DriverShiftPanel />
+        <ReplayPanel />
       </main>
     </>
   );

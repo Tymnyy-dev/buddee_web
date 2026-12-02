@@ -14,23 +14,28 @@ type DriverRequest =
   | {type: ShiftCommand}
   | {type: 'buddee_orders' | 'buddee_accept' | 'buddee_hide' | 'buddee_hide_many' | 'driver_utterance'; payload: object};
 
+/** Resolves the server-side URL for a driver WebSocket. */
+export function driverSocketUrl(path: '/ws' | '/ws/shift') {
+  const url = new URL(path, process.env.BUDDEE_BACKEND_URL ?? 'http://127.0.0.1:8080');
+  if (url.protocol === 'http:') url.protocol = 'ws:';
+  if (url.protocol === 'https:') url.protocol = 'wss:';
+  if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
+    throw new Error('Invalid driver WebSocket URL');
+  }
+  return url;
+}
+
 /** Reads a result from an authenticated connection and closes the socket. */
 export async function readDriverBackend<T>(
   token: string,
   read: (message: Record<string, unknown>) => T | undefined,
   request: DriverRequest,
 ): Promise<T | DriverFailure> {
-  const origin = process.env.BUDDEE_BACKEND_URL ?? 'http://127.0.0.1:8080';
   const requestId = randomUUID();
   const assistant = 'payload' in request;
 
   try {
-    const url = new URL(assistant ? '/ws/shift' : '/ws', origin);
-    if (url.protocol === 'http:') url.protocol = 'ws:';
-    if (url.protocol === 'https:') url.protocol = 'wss:';
-    if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
-      return {error: 'unavailable'};
-    }
+    const url = driverSocketUrl(assistant ? '/ws/shift' : '/ws');
 
     return await new Promise<T | DriverFailure>((resolve) => {
       const socket = new WebSocket(url, {
