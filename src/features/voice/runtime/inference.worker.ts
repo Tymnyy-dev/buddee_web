@@ -3,6 +3,7 @@ import type * as Ort from 'onnxruntime-web';
 
 type WorkerRequest =
   | {type: 'loadWhisper'}
+  | {type: 'loadPiper'}
   | {type: 'transcribe'; audio: Float32Array}
   | {type: 'speak'; text: string};
 
@@ -38,8 +39,29 @@ let piper: {session: Ort.InferenceSession; config: VoiceConfig} | undefined;
 let phonemizer: Awaited<ReturnType<typeof createPiperPhonemize>> | undefined;
 let phonemeIds: number[] = [];
 
+const cacheName = 'buddee-voice-v1';
+
+/** Reads a speech asset from Cache Storage, which outlives HTTP cache eviction. */
+async function fetchAsset(file: string) {
+  const url = asset(file);
+  let cache: Cache | undefined;
+  try {
+    cache = await caches.open(cacheName);
+    const cached = await cache.match(url);
+    if (cached) return cached;
+  } catch {
+    cache = undefined;
+  }
+  const response = await fetch(url);
+  if (response.ok && cache) {
+    // The copy is stored while the original body is being read.
+    void cache.put(url, response.clone()).catch(() => undefined);
+  }
+  return response;
+}
+
 async function download(file: string) {
-  const response = await fetch(asset(file));
+  const response = await fetchAsset(file);
   if (!response.ok) throw new Error('Missing speech asset: ' + file);
   const expected = Number(response.headers.get('content-length'));
   if (!response.body || !expected || response.headers.has('content-encoding')) {
@@ -110,13 +132,23 @@ function readVoiceConfig(value: unknown): VoiceConfig {
   throw new Error('Invalid Piper voice configuration');
 }
 
-async function loadPiper() {
+let piperLoading: Promise<void> | undefined;
+
+function loadPiper() {
+  piperLoading ??= initPiper().catch((error: unknown) => {
+    piperLoading = undefined;
+    throw error;
+  });
+  return piperLoading;
+}
+
+async function initPiper() {
   worker.importScripts(asset('ort.wasm.min.js'), asset('piper_phonemize.js'));
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.wasmPaths = root.href;
   const [model, configText] = await Promise.all([
     download('ru_RU-denis-medium.onnx'),
-    fetch(asset('ru_RU-denis-medium.onnx.json')).then((response) => {
+    fetchAsset('ru_RU-denis-medium.onnx.json').then((response) => {
       if (!response.ok) throw new Error('Missing Piper voice configuration');
       return response.text();
     }),
@@ -124,13 +156,6 @@ async function loadPiper() {
   const config = readVoiceConfig(JSON.parse(configText));
   const session = await ort.InferenceSession.create(model, {executionProviders: ['wasm']});
   piper = {config, session};
-}
-
-async function speak(text: string) {
-  if (!piper) await loadPiper();
-  if (!piper) throw new Error('Piper unavailable');
-  const {config, session} = piper;
-  phonemeIds = [];
   phonemizer ??= await createPiperPhonemize({
     locateFile: asset,
     noInitialRun: true,
@@ -142,6 +167,13 @@ async function speak(text: string) {
       }
     },
   });
+}
+
+async function speak(text: string) {
+  await loadPiper();
+  if (!piper || !phonemizer) throw new Error('Piper unavailable');
+  const {config, session} = piper;
+  phonemeIds = [];
   phonemizer.callMain([
     '-l', config.espeak.voice, '--input', JSON.stringify([{text}]),
     '--espeak_data', '/espeak-ng-data',
@@ -165,6 +197,10 @@ worker.onmessage = async ({data}: MessageEvent<WorkerRequest>) => {
     switch (data.type) {
       case 'loadWhisper':
         await loadWhisper();
+        worker.postMessage({value: true});
+        break;
+      case 'loadPiper':
+        await loadPiper();
         worker.postMessage({value: true});
         break;
       case 'transcribe': {
