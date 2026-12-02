@@ -120,7 +120,8 @@ export function DriverVoicePanel(props: VoiceProps) {
     setPercent(undefined);
     try {
       await engine().speak(text);
-    } catch {
+    } catch (error) {
+      console.error('Speech playback failed', error);
       if (!controller.signal.aborted) setPlaybackFailed(true);
     }
   }

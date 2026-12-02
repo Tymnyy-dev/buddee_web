@@ -2,7 +2,7 @@
 
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {
-  getServerSelection, readSelection, subscribeSelection, voiceModels, voiceRoot,
+  defaultSelection, getServerSelection, modelFiles, readSelection, subscribeSelection, voiceModels, voiceRoot,
 } from '@/features/voice/models';
 import type {VoiceModelKind, VoiceSelection} from '@/features/voice/models';
 import styles from './home-screen.module.css';
@@ -37,9 +37,31 @@ export function VoiceModelSettings({disabled, onChange}: Props) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(voiceRoot + 'models.json', {cache: 'no-cache', signal: controller.signal})
+    const {signal} = controller;
+    const kinds = Object.keys(voiceModels) as VoiceModelKind[];
+    /** Fallback for deployments without models.json: ask the server which files exist. */
+    async function probe(): Promise<Available> {
+      const result: Available = {};
+      await Promise.all(kinds.map(async (kind) => {
+        const checks = await Promise.all(voiceModels[kind].map(async ({id}) => {
+          const file = modelFiles({...defaultSelection, [kind]: id})[kind];
+          try {
+            const response = await fetch(voiceRoot + file, {method: 'HEAD', signal});
+            return response.ok ? id : undefined;
+          } catch {
+            return undefined;
+          }
+        }));
+        const ids = checks.filter((id): id is string => id !== undefined);
+        // An empty answer means the probe itself failed, so keep the full list.
+        if (ids.length) result[kind] = ids;
+      }));
+      return result;
+    }
+    fetch(voiceRoot + 'models.json', {cache: 'no-cache', signal})
       .then((response) => response.ok ? response.json() as Promise<unknown> : undefined)
-      .then((value) => setAvailable(readAvailable(value)))
+      .then((value) => value === undefined ? probe() : readAvailable(value))
+      .then((value) => { if (!signal.aborted) setAvailable(value); })
       .catch(() => undefined);
     return () => controller.abort();
   }, []);
