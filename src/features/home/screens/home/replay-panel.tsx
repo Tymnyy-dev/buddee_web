@@ -7,6 +7,7 @@ import {
 } from '@/features/driver/api/driver-replay';
 
 import {DriverOrderCard} from './driver-order-card';
+import {EndShiftButton} from './end-shift-form';
 import {StartShiftForm} from './start-shift-form';
 import styles from './home-screen.module.css';
 
@@ -63,6 +64,7 @@ export function ReplayPanel() {
   const [timelineLimit, setTimelineLimit] = useState(timelinePageSize);
   const [status, setStatus] = useState('Подключаемся к бэкенду…');
   const [startDisabled, setStartDisabled] = useState(true);
+  const [shiftActive, setShiftActive] = useState(false);
   const [prepared, setPrepared] = useState<{
     id: string; driverId: string; start: string;
   }>();
@@ -109,7 +111,9 @@ export function ReplayPanel() {
               ? {id: selection.id, driverId: selection.driverId, start: selection.start}
               : undefined);
             setStatus(statuses[frame.status as keyof typeof statuses]);
-            setStartDisabled(frame.status === 'running' || frame.status === 'paused');
+            const active = frame.status === 'running' || frame.status === 'paused';
+            setStartDisabled(active);
+            setShiftActive(active);
             return;
           }
           if (frame.type !== 'replay_event' || frame.runId !== cursor.current.runId ||
@@ -135,6 +139,7 @@ export function ReplayPanel() {
       socket.addEventListener('close', () => {
         if (stopped) return;
         setStartDisabled(true);
+        setShiftActive(false);
         setStatus('Связь с бэкендом прервана. Переподключаемся…');
         retry = setTimeout(connect, 1500);
       });
@@ -163,6 +168,7 @@ export function ReplayPanel() {
           <p>Выбран водитель {prepared.driverId} · {formatTime(prepared.start)}</p>
         ) : <p>Выберите смену в симуляторе.</p>}
         <StartShiftForm key={prepared?.id} selectionId={prepared?.id} disabled={startDisabled} />
+        {shiftActive && <EndShiftButton />}
       </section>
       {snapshot && (
         <section className={styles.ordersFeed}>

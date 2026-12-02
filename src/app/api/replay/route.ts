@@ -56,3 +56,24 @@ export async function POST(request: Request) {
     return new Response(null, {status: 502});
   }
 }
+
+/** Stops the shared shift through Buddee Backend. */
+export async function DELETE(request: Request) {
+  if (request.headers.get('sec-fetch-site') === 'cross-site') {
+    return new Response(null, {status: 403});
+  }
+  const origin = process.env.BUDDEE_BACKEND_URL ?? 'http://127.0.0.1:8080';
+  try {
+    const upstream = await fetch(new URL('/api/replay', origin), {
+      method: 'DELETE',
+      signal: request.signal,
+      redirect: 'error',
+    });
+    return new Response(null, {
+      status: upstream.status,
+      headers: {'Cache-Control': 'no-store'},
+    });
+  } catch {
+    return new Response(null, {status: 502});
+  }
+}
