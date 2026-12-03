@@ -95,6 +95,7 @@ export const commandGrammar = JSON.stringify([
   ...takePrefixes.flatMap((prefix) => spokenNumbers.map((word) => `${prefix} ${word}`)),
   ...selectionPrefixes.flatMap((prefix) => spokenNumbers.map((word) => `${prefix} ${word}`)),
   ...bidPrefixes.flatMap((prefix) => [
+    ...spokenNumbers.map((word) => `${prefix} ${word}`),
     ...spokenNumbers.map((word) => `${prefix} ${word} рублей`),
     ...['один рубль', 'два рубля', 'три рубля', 'четыре рубля']
       .map((amount) => `${prefix} ${amount}`),
@@ -158,7 +159,7 @@ export function parseVoiceCommand(text: string): VoiceCommand | undefined {
     return isDriverBid(value) ? {kind: 'select', value} : undefined;
   }
   const bid = bidPrefixes.find((prefix) => phrase.startsWith(prefix + ' '));
-  const amount = bid && /^(.+) (?:рубль|рубля|рублей)$/.exec(phrase.slice(bid.length + 1));
+  const amount = bid && /^(.+?)(?: (?:рубль|рубля|рублей))?$/.exec(phrase.slice(bid.length + 1));
   if (!amount) return undefined;
   const value = readNumber(amount[1]);
   return isDriverBid(value) ? {kind: 'bid', value} : undefined;
