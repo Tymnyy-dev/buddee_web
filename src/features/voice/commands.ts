@@ -67,6 +67,15 @@ const numberWords = new Map([
 ]);
 
 const selectionPrefixes = ['выбери заказ номер', 'выбрать заказ номер', 'выбери заказ'];
+const takePrefixes = [
+  'прими заказ номер', 'возьми заказ номер', 'взять заказ номер',
+  'прими заказ', 'возьми заказ', 'взять заказ',
+];
+const ordinalWords = new Map([
+  ['второй', 2], ['третий', 3], ['четвёртый', 4], ['четвертый', 4], ['пятый', 5],
+]);
+const ordinalTakes = new Map<string, number>(['прими', 'возьми'].flatMap((verb) =>
+  [...ordinalWords].map(([word, value]): [string, number] => [`${verb} ${word} заказ`, value])));
 const bidPrefixes = ['предложить', 'предложи', 'ставь', 'поставь'];
 const ordinalSelections = new Map([
   ['выбери второй заказ', 2],
@@ -82,6 +91,8 @@ const spokenNumbers = Array.from(numberWords.keys()).filter(Boolean);
 export const commandGrammar = JSON.stringify([
   ...Object.keys(phrases),
   ...ordinalSelections.keys(),
+  ...ordinalTakes.keys(),
+  ...takePrefixes.flatMap((prefix) => spokenNumbers.map((word) => `${prefix} ${word}`)),
   ...selectionPrefixes.flatMap((prefix) => spokenNumbers.map((word) => `${prefix} ${word}`)),
   ...bidPrefixes.flatMap((prefix) => [
     ...spokenNumbers.map((word) => `${prefix} ${word} рублей`),
@@ -124,6 +135,7 @@ type PhraseKind = (typeof phrases)[keyof typeof phrases];
 export type VoiceCommand =
   | {[Kind in PhraseKind]: {kind: Kind}}[PhraseKind]
   | {kind: 'select'; value: number}
+  | {kind: 'takeNumber'; value: number}
   | {kind: 'bid'; value: number};
 
 /** Recognizes only complete, explicitly supported command phrases. */
@@ -133,6 +145,13 @@ export function parseVoiceCommand(text: string): VoiceCommand | undefined {
   if (kind) return {kind};
   const ordinal = ordinalSelections.get(phrase);
   if (ordinal !== undefined) return {kind: 'select', value: ordinal};
+  const ordinalTake = ordinalTakes.get(phrase);
+  if (ordinalTake !== undefined) return {kind: 'takeNumber', value: ordinalTake};
+  const take = takePrefixes.find((prefix) => phrase.startsWith(prefix + ' '));
+  if (take) {
+    const value = readNumber(phrase.slice(take.length + 1));
+    return isDriverBid(value) ? {kind: 'takeNumber', value} : undefined;
+  }
   const selection = selectionPrefixes.find((prefix) => phrase.startsWith(prefix + ' '));
   if (selection) {
     const value = readNumber(phrase.slice(selection.length + 1));

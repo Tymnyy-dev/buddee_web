@@ -222,6 +222,16 @@ export function DriverVoicePanel(props: VoiceProps) {
         const summary = `${describe(offer)} Цена пассажира — ${offer.offeredPrice} рублей.`;
         return announce(selecting ? `Заказ выбран. ${summary}` : summary, controller);
       }
+      case 'takeNumber': {
+        const offer = snapshot.find(({number}) => number === command.value);
+        if (!current.active || !offer || !available(orders, offer)) {
+          return announce('Предложение недоступно. Проверьте список заказов.', controller);
+        }
+        selected.current = offer;
+        const text = `Взять заказ ${offer.number} за ${offer.offeredPrice} рублей? ${describe(offer)}`;
+        setPending({kind: 'bid', offer, price: offer.offeredPrice, message: text});
+        return announce(text, controller);
+      }
       case 'take':
       case 'takeFirst':
       case 'bid':
