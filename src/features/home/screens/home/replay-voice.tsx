@@ -12,17 +12,10 @@ import styles from './home-screen.module.css';
 
 const replayEndpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/replay`;
 
-/** The simulator feed is read-only, so voice commands see no orders. */
-const noOrders: {current: DriverOrdersHandle} = {
-  current: {
-    offers: () => [],
-    refresh: () => undefined,
-    update: async () => 'Предложение уже недоступно.',
-  },
-};
-
 /** Lets the viewer talk to the assistant as the driver of the simulated shift. */
-export function ReplayVoice({driverId, active, selectionId, status}: {
+export function ReplayVoice({orders, driverId, active, selectionId, status}: {
+  /** Cards of the simulated feed that voice commands may name by number. */
+  orders: {current: DriverOrdersHandle};
   driverId?: string;
   active: boolean;
   selectionId?: string;
@@ -68,19 +61,19 @@ export function ReplayVoice({driverId, active, selectionId, status}: {
 
   if (enabled) {
     return (
-      <>
+      <div className={styles.voiceCell}>
         <DriverVoicePanel driverId={driverId ?? ''} initialInput={input} active={active}
-          orders={noOrders} shift={shift} />
+          orders={orders} shift={shift} />
         <button type="button" className={styles.secondaryButton}
           onClick={() => { setEnabled(false); setInput(undefined); }}>
           Отключить голосового помощника
         </button>
-      </>
+      </div>
     );
   }
 
   return (
-    <section className={styles.shiftPanel} aria-labelledby="replay-voice-title">
+    <section className={`${styles.shiftPanel} ${styles.voiceCell}`} aria-labelledby="replay-voice-title">
       <h2 id="replay-voice-title">Голосовой помощник</h2>
       <p>{driverId ? `Водитель ${driverId}` : 'Выберите смену в симуляторе.'}</p>
       <button type="button" className={styles.primaryButton} disabled={!driverId}

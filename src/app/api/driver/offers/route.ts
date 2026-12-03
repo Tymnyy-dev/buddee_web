@@ -12,8 +12,12 @@ export async function POST(request: Request): Promise<Response> {
   const driverId = 'driverId' in body ? replayAccountId(body.driverId) : undefined;
   const action = 'action' in body ? body.action : undefined;
   const price = 'price' in body ? body.price : undefined;
-  if (!driverId || !('orderId' in body) || typeof body.orderId !== 'string' ||
-      !body.orderId || body.orderId.length > 64 ||
+  const feedNumber = 'feedNumber' in body ? body.feedNumber : undefined;
+  const byNumber = typeof feedNumber === 'number' &&
+    Number.isSafeInteger(feedNumber) && feedNumber >= 1;
+  const orderId = 'orderId' in body ? body.orderId : undefined;
+  if (!driverId ||
+      !(byNumber || (typeof orderId === 'string' && orderId && orderId.length <= 64)) ||
       (action !== 'accept' && action !== 'decline') ||
       (price !== undefined && (action === 'decline' || !isDriverBid(price)))) {
     return Response.json({error: 'invalid_request'}, {status: 400, headers});
@@ -21,7 +25,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const type = action === 'accept' ? 'buddee_accept' : 'buddee_hide';
   const result = await requestForDriver(driverId, type, {
-    order_id: body.orderId,
+    ...(byNumber ? {feed_number: feedNumber} : {order_id: orderId}),
     ...(price === undefined ? {} : {price}),
   }, (message) => {
     if (message.type !== type) return undefined;

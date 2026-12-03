@@ -7,6 +7,7 @@ import {
 } from '@/features/driver/api/driver-replay';
 
 import {DriverOrderCard} from './driver-order-card';
+import type {DriverOrdersHandle} from './driver-orders-feed';
 import {EndShiftButton} from './end-shift-form';
 import {ReplayVoice} from './replay-voice';
 import {StartShiftForm} from './start-shift-form';
@@ -181,23 +182,54 @@ export function ReplayPanel() {
 
   const driverId = shift?.driverId ?? prepared?.driverId;
 
-  async function decide(orderId: string, action: 'accept' | 'decline', price?: number) {
-    if (!driverId || deciding) return;
+  const busy = useRef(false);
+
+  /** Answers an order of the simulated feed by its id or its "Заказ №N" number. */
+  async function decide(
+    target: {orderId: string} | {feedNumber: number},
+    action: 'accept' | 'decline',
+    price?: number,
+  ) {
+    if (!driverId || busy.current) return 'Предложение уже недоступно или выполняется другой отклик.';
+    busy.current = true;
     setDeciding(true);
     setDecisionError('');
     try {
       const response = await fetch(offersEndpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({driverId, orderId, action, price}),
+        body: JSON.stringify({driverId, ...target, action, price}),
       });
+      if (response.status === 409) throw new Error('Offer unavailable');
       if (!response.ok) throw new Error('Decision failed');
+      return action === 'accept' ? 'Отклик отправлен.' : 'Заказ скрыт.';
     } catch {
       setDecisionError('Не удалось отправить ответ. Заказ мог устареть.');
+      return 'Предложение уже недоступно.';
     } finally {
+      busy.current = false;
       setDeciding(false);
     }
   }
+
+  /** Lets voice commands see and answer the cards by their feed numbers. */
+  const voiceOrders = useRef<DriverOrdersHandle>({
+    offers: () => [], refresh: () => undefined,
+    update: async () => 'Предложение уже недоступно.',
+  });
+  useEffect(() => {
+    voiceOrders.current = {
+      offers: () => !shiftActive || !snapshot ? [] : snapshot.orders.flatMap((order, index) =>
+        decisions[order.id] ? [] : [{
+          id: order.id, pickup: order.pickup, destination: order.destination,
+          offeredPrice: order.offeredPrice, offerId: order.offerId ?? order.id,
+          number: order.feedNumber ?? index + 1,
+        }]),
+      refresh: () => undefined,
+      update: (offer, action, price) =>
+        decide({feedNumber: offer.number}, action === 'accept' ? 'accept' : 'decline', price),
+    };
+  });
 
   const details = snapshot && [
     snapshot.replay_ts && formatTime(snapshot.replay_ts),
@@ -207,6 +239,7 @@ export function ReplayPanel() {
 
   return (
     <>
+      <div className={styles.controls}>
       <section className={`${styles.shiftPanel} ${styles.replaySettings}`}>
         {shift && <h2>Водитель {shift.driverId} · смена {shift.shiftId}</h2>}
         <p role="status">{status}</p>
@@ -217,7 +250,8 @@ export function ReplayPanel() {
           disabled={!connected} running={shiftActive} />
         {shiftActive && <EndShiftButton driverId={driverId} />}
       </section>
-      <ReplayVoice driverId={driverId} active={shiftActive} selectionId={prepared?.id} status={status} />
+      <ReplayVoice orders={voiceOrders} driverId={driverId} active={shiftActive} selectionId={prepared?.id} status={status} />
+      </div>
       {snapshot && (
         <section className={styles.ordersFeed}>
           <h2>Лента симуляции</h2>
@@ -231,12 +265,12 @@ export function ReplayPanel() {
                 const card = answer ? {...order, respondedPrice: answer.price ?? order.offeredPrice} : order;
                 return [(
                   <DriverOrderCard key={`${order.id}:${index}`} order={card}
-                    offerNumber={index + 1} readOnly
+                    offerNumber={order.feedNumber ?? index + 1} readOnly
                     actionsDisabled={deciding}
                     onAccept={shiftActive && !answer
-                      ? price => void decide(order.id, 'accept', price) : undefined}
+                      ? price => void decide({orderId: order.id}, 'accept', price) : undefined}
                     onHide={shiftActive && !answer
-                      ? () => void decide(order.id, 'decline') : undefined} />
+                      ? () => void decide({orderId: order.id}, 'decline') : undefined} />
                 )];
               })}
             </ul>
