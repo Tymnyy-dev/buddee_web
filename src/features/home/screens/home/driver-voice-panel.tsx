@@ -60,7 +60,7 @@ type VoiceProps = {
 };
 
 function describe(offer: VoiceOffer) {
-  return `Откуда: ${offer.pickup}. Куда: ${offer.destination}.`;
+  return `${offer.pickup} — ${offer.destination}.`;
 }
 
 function available(orders: VoiceProps['orders'], offer: VoiceOffer) {
@@ -109,7 +109,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       const action = pending.current;
       if (action && 'offer' in action && !available(orders, action.offer)) {
         setPending(null);
-        setMessage('Предложение уже недоступно.');
+        setMessage('Заказ недоступен.');
       }
     };
     const timer = setInterval(check, 250);
@@ -159,17 +159,17 @@ export function DriverVoicePanel(props: VoiceProps) {
   async function confirm(controller: AbortController) {
     const action = pending.current;
     setPending(null);
-    if (!action) return announce('Нет действия для подтверждения.', controller);
+    if (!action) return announce('Нечего подтверждать.', controller);
     setPhase('working');
     const current = latest.current;
     if ('offer' in action) {
       if (!current.active || !available(orders, action.offer)) {
-        return announce('Предложение уже недоступно.', controller);
+        return announce('Заказ недоступен.', controller);
       }
       const result = await orders.current?.update(
         action.offer, action.kind === 'bid' ? 'accept' : 'hide', action.price,
       );
-      return announce(result ?? 'Предложение уже недоступно.', controller);
+      return announce(result ?? 'Заказ недоступен.', controller);
     }
     const start = action.kind === 'start';
     if (current.active === start) {
@@ -182,12 +182,12 @@ export function DriverVoicePanel(props: VoiceProps) {
   async function runCommand(text: string, snapshot: VoiceOffer[], controller: AbortController) {
     const command = parseVoiceCommand(text);
     if (!command) {
-      setMessage(`Команда не распознана. Услышали: «${text}».`);
+      setMessage('Команда не распознана.');
       return;
     }
     if (command.kind === 'cancel') {
       setPending(null);
-      return announce('Действие отменено.', controller);
+      return announce('Отменено.', controller);
     }
     if (command.kind === 'confirm') return confirm(controller);
     setPending(null);
@@ -207,7 +207,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       }
       case 'refresh':
         orders.current?.refresh();
-        return announce('Обновляем заказы.', controller);
+        return announce('Обновляю.', controller);
       case 'first':
       case 'selectFirst':
       case 'select': {
@@ -215,17 +215,17 @@ export function DriverVoicePanel(props: VoiceProps) {
           ? snapshot.find(({number}) => number === command.value)
           : snapshot[0];
         if (!offer || !available(orders, offer)) {
-          return announce('Предложение недоступно. Проверьте список заказов.', controller);
+          return announce('Заказ недоступен.', controller);
         }
         const selecting = command.kind !== 'first';
         if (selecting) selected.current = offer;
-        const summary = `${describe(offer)} Цена пассажира — ${offer.offeredPrice} рублей.`;
-        return announce(selecting ? `Заказ ${offer.number} выбран.` : summary, controller);
+        const summary = `${describe(offer)} ${offer.offeredPrice} ₽.`;
+        return announce(selecting ? `Выбран ${offer.number}.` : summary, controller);
       }
       case 'takeNumber': {
         const offer = snapshot.find(({number}) => number === command.value);
         if (!current.active || !offer || !available(orders, offer)) {
-          return announce('Предложение недоступно. Проверьте список заказов.', controller);
+          return announce('Заказ недоступен.', controller);
         }
         selected.current = offer;
         const text = `Принять ${offer.number}?`;
@@ -239,13 +239,13 @@ export function DriverVoicePanel(props: VoiceProps) {
         const first = command.kind === 'takeFirst';
         const offer = first ? snapshot[0] : selected.current;
         if (!current.active || !offer || !available(orders, offer)) {
-          return announce(first ? 'Первое предложение уже недоступно.' :
-            'Сначала выберите доступный заказ по номеру.', controller);
+          return announce(first ? 'Заказ недоступен.' :
+            'Сначала выберите заказ.', controller);
         }
         const hide = command.kind === 'hide';
         const price = command.kind === 'bid' ? command.value : offer.offeredPrice;
-        const prompt = hide ? 'Скрыть заказ?' : command.kind === 'bid'
-          ? `Предложить ${price} рублей?`
+        const prompt = hide ? 'Скрыть?' : command.kind === 'bid'
+          ? `Ставка ${price} ₽?`
           : `Принять ${offer.number}?`;
         // The order was already described when it was selected: voice the action only.
         const text = prompt;

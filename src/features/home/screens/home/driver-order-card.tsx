@@ -21,12 +21,6 @@ function OrderTimestamp({createdAt, replayed}: Pick<DriverOrder, 'createdAt' | '
   if (!createdAt) return null;
   const created = new Date(createdAt);
   const timeZone = replayed ? 'UTC' : undefined;
-  const date = created.toLocaleDateString('ru-RU', {
-    timeZone,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
   const time = created.toLocaleTimeString('ru-RU', {
     timeZone,
     hour: '2-digit',
@@ -41,7 +35,6 @@ function OrderTimestamp({createdAt, replayed}: Pick<DriverOrder, 'createdAt' | '
       title={replayed ? 'Время создания в симуляторе' : 'Время создания заказа'}
     >
       <strong>{time}</strong>
-      <span>{date}</span>
     </time>
   );
 }
