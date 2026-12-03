@@ -21,6 +21,8 @@ const sampleRate = audioSampleRate;
 const idleModelTimeout = 10 * 60 * 1000;
 const speechCacheSize = 30;
 const minSentenceLength = 24;
+/** A longer first sentence is split at a comma so playback starts sooner. */
+const maxFirstSentenceLength = 70;
 /** Silence after speech that ends a request. */
 const silenceTail = 0.9;
 /** The backend rejects recordings longer than 15 s. */
@@ -44,6 +46,13 @@ function splitSentences(text: string) {
   if (parts.length > 1 && parts[parts.length - 1].length < minSentenceLength) {
     parts[parts.length - 2] += ' ' + parts.pop();
   }
+  // The first sentence delays the first sound, so cut it at a comma when it is long.
+  if (parts[0] && parts[0].length > maxFirstSentenceLength) {
+    const [head, ...rest] = parts[0].split(/(?<=[,;:])\s+/);
+    let first = head;
+    while (first.length < minSentenceLength && rest.length) first += ' ' + rest.shift();
+    if (rest.length) parts.splice(0, 1, first, rest.join(' '));
+  }
   return parts;
 }
 
@@ -56,7 +65,7 @@ type PendingJob = {
 
 class InferenceWorker {
   // Version the worker URL when its message format changes.
-  private readonly worker = new Worker(root + 'inference.worker.js?v=4');
+  private readonly worker = new Worker(root + 'inference.worker.js?v=5');
   private pending?: PendingJob;
 
   constructor(progress: VoiceProgress) {

@@ -26,6 +26,8 @@ let phonemizer: Awaited<ReturnType<typeof createPiperPhonemize>> | undefined;
 let phonemeIds: number[] = [];
 
 const cacheName = 'buddee-voice-v1';
+/** Shortens pronunciation a little: the voice speaks 10% faster and synthesis has less audio to produce. */
+const speechRate = 0.9;
 
 /** Reads a speech asset from Cache Storage, which outlives HTTP cache eviction. */
 async function fetchAsset(file: string) {
@@ -107,7 +109,9 @@ function loadPiper(voice: string) {
 
 async function initPiper(voice: string) {
   worker.importScripts(asset('ort.wasm.min.js'), asset('piper_phonemize.js'));
-  ort.env.wasm.numThreads = 1;
+  // Several threads need cross-origin isolation (COOP/COEP headers); otherwise stay single-threaded.
+  ort.env.wasm.numThreads = worker.crossOriginIsolated ?
+    Math.max(1, Math.min(4, navigator.hardwareConcurrency || 1)) : 1;
   ort.env.wasm.wasmPaths = root.href;
   const [model, configText] = await Promise.all([
     download(`${voice}.onnx`),
@@ -146,7 +150,7 @@ async function speak(text: string) {
     input: new ort.Tensor('int64', ids, [1, ids.length]),
     input_lengths: new ort.Tensor('int64', [BigInt(ids.length)], [1]),
     scales: new ort.Tensor('float32', [
-      config.inference.noise_scale, config.inference.length_scale, config.inference.noise_w,
+      config.inference.noise_scale, config.inference.length_scale * speechRate, config.inference.noise_w,
     ], [3]),
   });
   if (!(output.data instanceof Float32Array)) throw new Error('Invalid Piper output');
