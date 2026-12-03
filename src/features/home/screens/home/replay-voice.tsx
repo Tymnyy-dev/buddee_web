@@ -13,10 +13,12 @@ import styles from './home-screen.module.css';
 const replayEndpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/replay`;
 
 /** Lets the viewer talk to the assistant as the driver of the simulated shift. */
-export function ReplayVoice({orders, driverId, active, selectionId, status}: {
+export function ReplayVoice({orders, driverId, replayTs, active, selectionId, status}: {
   /** Cards of the simulated feed that voice commands may name by number. */
   orders: {current: DriverOrdersHandle};
   driverId?: string;
+  /** Simulation time of the latest feed snapshot. */
+  replayTs?: string;
   active: boolean;
   selectionId?: string;
   status: string;
@@ -62,7 +64,7 @@ export function ReplayVoice({orders, driverId, active, selectionId, status}: {
   if (enabled) {
     return (
       <div className={styles.voiceCell}>
-        <DriverVoicePanel driverId={driverId ?? ''} initialInput={input} active={active}
+        <DriverVoicePanel driverId={driverId ?? ''} replayTs={replayTs} initialInput={input} active={active}
           orders={orders} shift={shift} />
         <button type="button" className={styles.secondaryButton}
           onClick={() => { setEnabled(false); setInput(undefined); }}>

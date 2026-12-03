@@ -25,10 +25,8 @@ const audioErrors: Record<string, string> = {
 };
 
 /** Sends a recording to the backend assistant; errors carry the backend code as the message. */
-async function uploadRecording(driverId: string, body: Uint8Array): Promise<VoiceReply> {
-  const query = new URLSearchParams({
-    driverId, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
+async function uploadRecording(driverId: string, body: Uint8Array, replayTs?: string): Promise<VoiceReply> {
+  const query = new URLSearchParams({driverId, ...(replayTs ? {ts: replayTs} : {})});
   const response = await fetch(`${audioEndpoint}?${query}`, {
     method: 'POST',
     headers: {'Content-Type': 'application/octet-stream'},
@@ -53,6 +51,8 @@ type Confirmation =
 type VoiceProps = {
   /** Driver announced by the simulator; the server signs the backend credentials. */
   driverId: string;
+  /** Current simulation time (`replay_ts`) sent with requests instead of the wall clock. */
+  replayTs?: string;
   active: boolean;
   initialInput?: VoiceInput;
   orders: RefObject<DriverOrdersHandle | null>;
@@ -118,7 +118,7 @@ export function DriverVoicePanel(props: VoiceProps) {
 
   function engine() {
     return session.current ??= new VoiceSession(
-      setPercent, (body) => uploadRecording(latest.current.driverId, body), readSelection(),
+      setPercent, (body) => uploadRecording(latest.current.driverId, body, latest.current.replayTs), readSelection(),
     );
   }
 
@@ -430,7 +430,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({driverId: latest.current.driverId, text, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}),
+        body: JSON.stringify({driverId: latest.current.driverId, text, ...(latest.current.replayTs ? {ts: latest.current.replayTs} : {})}),
         signal: controller.signal,
       });
       const result: unknown = await response.json();

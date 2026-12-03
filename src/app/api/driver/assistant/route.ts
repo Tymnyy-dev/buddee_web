@@ -1,6 +1,5 @@
 import {replayAccountId} from '@/features/driver/api/replay-driver-id';
-import {failureStatus, requestForDriver} from '@/features/driver/api/service-socket';
-import {isTimeZone} from '@/features/driver/api/time-zone';
+import {failureStatus, isSimulationTs, requestForDriver} from '@/features/driver/api/service-socket';
 
 /** Sends a confirmed transcript to the assistant on behalf of the simulated driver. */
 export async function POST(request: Request): Promise<Response> {
@@ -11,21 +10,21 @@ export async function POST(request: Request): Promise<Response> {
   if (typeof body !== 'object' || body === null || !driverId ||
       !('text' in body) || typeof body.text !== 'string' ||
       !body.text.trim() || body.text.trim().length > 500 ||
-      ('timeZone' in body && !isTimeZone(body.timeZone))) {
+      ('ts' in body && !isSimulationTs(body.ts))) {
     return Response.json({error: 'invalid_request'}, {status: 400, headers});
   }
 
+  const simulationTs = 'ts' in body && isSimulationTs(body.ts) ? body.ts : undefined;
   const started = performance.now();
   const result = await requestForDriver(driverId, 'driver_utterance', {
     text: body.text.trim(),
-    ...('timeZone' in body ? {time_zone: body.timeZone} : {}),
   }, ({type, payload}) => {
     if (type === 'assistant_message' && typeof payload === 'object' &&
         payload !== null && 'text' in payload && typeof payload.text === 'string' &&
         'speak' in payload && typeof payload.speak === 'boolean') {
       return {text: payload.text, speak: payload.speak};
     }
-  });
+  }, 30000, simulationTs);
 
   if ('error' in result) {
     return Response.json(result, {status: failureStatus(result), headers});

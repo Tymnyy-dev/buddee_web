@@ -112,6 +112,7 @@ export async function requestForDriver<T>(
   payload: object,
   read: (message: Record<string, unknown>) => T | undefined,
   timeoutMs = 30000,
+  simulationTs?: string,
 ): Promise<T | ServiceFailure> {
   let socket: WebSocket;
   try {
@@ -134,7 +135,7 @@ export async function requestForDriver<T>(
     socket.send(JSON.stringify({
       type,
       event_id: eventId,
-      ts: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      ts: simulationTs ?? audioTimestamp(),
       driver_id: driverId,
       payload,
     }), (error) => {
@@ -157,8 +158,14 @@ export type AudioReply = {transcript: string; text: string; speak: boolean};
 
 const maxAudioFrames = 64;
 
-function audioTimestamp() {
-  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+/** Matches the `YYYY-MM-DD HH:mm:ss` simulation time the backend sends as `replay_ts`. */
+export function isSimulationTs(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+}
+
+/** Envelope time: the simulation time when known, otherwise the wall clock. */
+function audioTimestamp(simulationTs?: string) {
+  return simulationTs ?? new Date().toISOString().slice(0, 19).replace('T', ' ');
 }
 
 /**
@@ -169,15 +176,15 @@ function audioTimestamp() {
 export function requestAudioForDriver(
   driverId: string,
   frames: Uint8Array[],
-  timeZone?: string,
+  simulationTs?: string,
 ): Promise<AudioReply | ServiceFailure> {
   if (!frames.length || frames.length > maxAudioFrames) {
     return Promise.resolve({error: 'rejected', code: 'audio_invalid'});
   }
   const run = async (): Promise<AudioReply | ServiceFailure> => {
     const started = await requestForDriver(driverId, 'audio_start', {
-      codec: 'opus', sample_rate: 16000, ...(timeZone ? {time_zone: timeZone} : {}),
-    }, ({type}) => type === 'audio_started' ? true : undefined);
+      codec: 'opus', sample_rate: 16000,
+    }, ({type}) => type === 'audio_started' ? true : undefined, undefined, simulationTs);
     if (typeof started !== 'boolean') return started;
 
     let socket: WebSocket;
@@ -187,7 +194,7 @@ export function requestAudioForDriver(
       return {error: 'unavailable'};
     }
     const cancel = () => socket.send(JSON.stringify({
-      type: 'audio_cancel', event_id: randomUUID(), ts: audioTimestamp(),
+      type: 'audio_cancel', event_id: randomUUID(), ts: audioTimestamp(simulationTs),
       driver_id: driverId, payload: {},
     }), () => undefined);
     try {
@@ -212,7 +219,7 @@ export function requestAudioForDriver(
           typeof payload.text === 'string' && typeof payload.speak === 'boolean') {
         return {transcript, text: payload.text, speak: payload.speak};
       }
-    }, 45000);
+    }, 45000, simulationTs);
     if ('error' in result) cancel();
     return result;
   };

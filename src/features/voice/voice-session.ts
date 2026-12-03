@@ -24,7 +24,7 @@ const minSentenceLength = 24;
 /** A longer first sentence is split at a comma so playback starts sooner. */
 const maxFirstSentenceLength = 70;
 /** Silence after speech that ends a request. */
-const silenceTail = 0.9;
+const silenceTail = 0.6;
 /** The backend rejects recordings longer than 15 s. */
 const maxRequestSeconds = 14;
 /** Audio kept before the wake word was recognized, so the first words are not lost. */

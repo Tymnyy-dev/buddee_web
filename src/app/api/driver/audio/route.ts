@@ -1,6 +1,5 @@
 import {replayAccountId} from '@/features/driver/api/replay-driver-id';
-import {failureStatus, requestAudioForDriver} from '@/features/driver/api/service-socket';
-import {isTimeZone} from '@/features/driver/api/time-zone';
+import {failureStatus, isSimulationTs, requestAudioForDriver} from '@/features/driver/api/service-socket';
 
 /** Largest recording the backend accepts (15 s of Opus). */
 const maxBodyBytes = 96 * 1024;
@@ -29,9 +28,9 @@ export async function POST(request: Request): Promise<Response> {
   const headers = {'Cache-Control': 'no-store'};
   const url = new URL(request.url);
   const driverId = replayAccountId(url.searchParams.get('driverId'));
-  const timeZone = url.searchParams.get('timeZone') ?? undefined;
+  const simulationTs = url.searchParams.get('ts') ?? undefined;
   const declared = Number(request.headers.get('content-length'));
-  if (!driverId || (timeZone !== undefined && !isTimeZone(timeZone)) ||
+  if (!driverId || (simulationTs !== undefined && !isSimulationTs(simulationTs)) ||
       !declared || declared > maxBodyBytes) {
     return Response.json({error: 'invalid_request'}, {status: 400, headers});
   }
@@ -40,7 +39,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!frames) return Response.json({error: 'invalid_request'}, {status: 400, headers});
 
   const started = performance.now();
-  const result = await requestAudioForDriver(driverId, frames, timeZone);
+  const result = await requestAudioForDriver(driverId, frames, simulationTs);
   if ('error' in result) {
     return Response.json(result, {status: failureStatus(result), headers});
   }

@@ -253,7 +253,7 @@ export function ReplayPanel() {
           disabled={!connected} running={shiftActive} />
         {shiftActive && <EndShiftButton driverId={driverId} />}
       </section>
-      <ReplayVoice orders={voiceOrders} driverId={driverId} active={shiftActive} selectionId={prepared?.id} status={status} />
+      <ReplayVoice orders={voiceOrders} driverId={driverId} replayTs={snapshot?.replay_ts} active={shiftActive} selectionId={prepared?.id} status={status} />
       </div>
       {snapshot && (
         <section className={styles.ordersFeed}>
