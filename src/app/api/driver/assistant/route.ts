@@ -1,16 +1,6 @@
 import {replayAccountId} from '@/features/driver/api/replay-driver-id';
 import {failureStatus, requestForDriver} from '@/features/driver/api/service-socket';
-
-function isTimeZone(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 100 ||
-      !/^[A-Za-z][A-Za-z_0-9+-]*(?:\/[A-Za-z_0-9+-]+)*$/.test(value)) return false;
-  try {
-    new Intl.DateTimeFormat('ru', {timeZone: value});
-    return true;
-  } catch {
-    return false;
-  }
-}
+import {isTimeZone} from '@/features/driver/api/time-zone';
 
 /** Sends a confirmed transcript to the assistant on behalf of the simulated driver. */
 export async function POST(request: Request): Promise<Response> {

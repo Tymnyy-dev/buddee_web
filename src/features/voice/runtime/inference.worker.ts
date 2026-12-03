@@ -2,18 +2,8 @@
 import type * as Ort from 'onnxruntime-web';
 
 type WorkerRequest =
-  | {type: 'loadWhisper'; model: string}
   | {type: 'loadPiper'; voice: string}
-  | {type: 'transcribe'; audio: Float32Array}
   | {type: 'speak'; text: string};
-
-type Whisper = {
-  HEAPU8: Uint8Array;
-  _malloc(size: number): number;
-  _free(address: number): void;
-  loadModel(address: number, size: number): void;
-  transcribe(address: number, samples: number): string;
-};
 
 type VoiceConfig = {
   audio: {sample_rate: number};
@@ -21,9 +11,6 @@ type VoiceConfig = {
   inference: {noise_scale: number; length_scale: number; noise_w: number};
 };
 
-declare function createBuddeeWhisper(options: {
-  locateFile(name: string): string;
-}): Promise<Whisper>;
 declare function createPiperPhonemize(options: {
   locateFile(name: string): string;
   print(line: string): void;
@@ -34,7 +21,6 @@ declare const ort: typeof Ort;
 const worker = self as unknown as DedicatedWorkerGlobalScope;
 const root = new URL('./', worker.location.href);
 const asset = (file: string) => new URL(file, root).href;
-let whisper: Whisper | undefined;
 let piper: {session: Ort.InferenceSession; config: VoiceConfig} | undefined;
 let phonemizer: Awaited<ReturnType<typeof createPiperPhonemize>> | undefined;
 let phonemeIds: number[] = [];
@@ -84,29 +70,6 @@ async function download(file: string) {
   }
   if (loaded !== expected) throw new Error('Incomplete speech asset: ' + file);
   return data;
-}
-
-function withWhisperBuffer<T>(
-  runtime: Whisper,
-  data: Uint8Array,
-  run: (address: number) => T,
-): T {
-  const address = runtime._malloc(data.byteLength);
-  if (!address) throw new Error('Whisper memory allocation failed');
-  try {
-    runtime.HEAPU8.set(data, address);
-    return run(address);
-  } finally {
-    runtime._free(address);
-  }
-}
-
-async function loadWhisper(model: string) {
-  worker.importScripts(asset('whisper.js'));
-  const data = await download(`${model}.bin`);
-  const runtime = await createBuddeeWhisper({locateFile: asset});
-  withWhisperBuffer(runtime, data, (address) => runtime.loadModel(address, data.length));
-  whisper = runtime;
 }
 
 function readVoiceConfig(value: unknown): VoiceConfig {
@@ -194,23 +157,10 @@ async function speak(text: string) {
 worker.onmessage = async ({data}: MessageEvent<WorkerRequest>) => {
   try {
     switch (data.type) {
-      case 'loadWhisper':
-        await loadWhisper(data.model);
-        worker.postMessage({value: true});
-        break;
       case 'loadPiper':
         await loadPiper(data.voice);
         worker.postMessage({value: true});
         break;
-      case 'transcribe': {
-        if (!whisper) throw new Error('Whisper unavailable');
-        const runtime = whisper;
-        const audio = new Uint8Array(data.audio.buffer, data.audio.byteOffset, data.audio.byteLength);
-        const value = withWhisperBuffer(runtime, audio, (address) =>
-          runtime.transcribe(address, data.audio.length).trim());
-        worker.postMessage({value});
-        break;
-      }
       case 'speak':
         await speak(data.text);
         break;

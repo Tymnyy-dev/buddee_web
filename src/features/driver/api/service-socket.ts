@@ -21,6 +21,8 @@ interface Pending {
 interface ServiceState {
   socket?: Promise<WebSocket>;
   pending: Map<string, Pending>;
+  /** Tail of the queue of audio recordings, which must not interleave on the socket. */
+  audio?: Promise<unknown>;
 }
 
 // A module-level singleton would be duplicated by hot reloads and per-route bundles.
@@ -148,4 +150,73 @@ export async function requestForDriver<T>(
 export function failureStatus({error, code}: ServiceFailure) {
   if (error === 'rejected') return code === 'driver_not_selected' ? 403 : 409;
   return 502;
+}
+
+/** Reply to a voice recording: what the backend heard and what the assistant answered. */
+export type AudioReply = {transcript: string; text: string; speak: boolean};
+
+const maxAudioFrames = 64;
+
+function audioTimestamp() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/**
+ * Sends one recording to the backend as `audio_start`, binary frames and
+ * `audio_end`. Binary frames belong to the driver of the latest `audio_start`
+ * on the connection, so recordings are queued and sent one at a time.
+ */
+export function requestAudioForDriver(
+  driverId: string,
+  frames: Uint8Array[],
+  timeZone?: string,
+): Promise<AudioReply | ServiceFailure> {
+  if (!frames.length || frames.length > maxAudioFrames) {
+    return Promise.resolve({error: 'rejected', code: 'audio_invalid'});
+  }
+  const run = async (): Promise<AudioReply | ServiceFailure> => {
+    const started = await requestForDriver(driverId, 'audio_start', {
+      codec: 'opus', sample_rate: 16000, ...(timeZone ? {time_zone: timeZone} : {}),
+    }, ({type}) => type === 'audio_started' ? true : undefined);
+    if (typeof started !== 'boolean') return started;
+
+    let socket: WebSocket;
+    try {
+      socket = await state.socket!;
+    } catch {
+      return {error: 'unavailable'};
+    }
+    const cancel = () => socket.send(JSON.stringify({
+      type: 'audio_cancel', event_id: randomUUID(), ts: audioTimestamp(),
+      driver_id: driverId, payload: {},
+    }), () => undefined);
+    try {
+      for (const frame of frames) {
+        await new Promise<void>((resolve, reject) => {
+          socket.send(frame, {binary: true}, (error) => error ? reject(error) : resolve());
+        });
+      }
+    } catch {
+      cancel();
+      return {error: 'unavailable'};
+    }
+
+    let transcript: string | undefined;
+    const result = await requestForDriver<AudioReply>(driverId, 'audio_end', {
+      last_seq: frames.length - 1,
+    }, ({type, payload}) => {
+      if (!isRecord(payload)) return;
+      if (type === 'transcript' && typeof payload.text === 'string') {
+        transcript = payload.text;
+      } else if (type === 'assistant_message' && transcript !== undefined &&
+          typeof payload.text === 'string' && typeof payload.speak === 'boolean') {
+        return {transcript, text: payload.text, speak: payload.speak};
+      }
+    }, 45000);
+    if ('error' in result) cancel();
+    return result;
+  };
+  const queued = (state.audio ?? Promise.resolve()).then(run, run);
+  state.audio = queued.catch(() => undefined);
+  return queued;
 }

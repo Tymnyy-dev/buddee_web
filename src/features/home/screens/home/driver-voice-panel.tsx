@@ -8,15 +8,43 @@ import {voiceMark, voiceReport, voiceSpan} from '@/features/voice/metrics';
 import {readSelection, saveSelection} from '@/features/voice/models';
 import type {VoiceSelection} from '@/features/voice/models';
 import {prepareVoiceInput, VoiceSession} from '@/features/voice/voice-session';
-import type {ListeningStatus, VoiceInput} from '@/features/voice/voice-session';
+import type {ListeningStatus, VoiceInput, VoiceReply} from '@/features/voice/voice-session';
 import type {DriverOrdersHandle, VoiceOffer} from './driver-orders-feed';
 import styles from './home-screen.module.css';
 import {VoiceModelSettings} from './voice-model-settings';
 
-/** Delay before a recognized question is sent unless the driver cancels it. */
-const autoSendDelay = 2500;
+const basePath = process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? '';
+const endpoint = `${basePath}/api/driver/assistant`;
+const audioEndpoint = `${basePath}/api/driver/audio`;
 
-const endpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/driver/assistant`;
+const audioErrors: Record<string, string> = {
+  audio_unsupported: 'Распознавание речи на сервере выключено.',
+  audio_empty: 'Речь не найдена. Скажите «Бадди» и повторите запрос.',
+  audio_busy: 'Сервер занят. Повторите запрос чуть позже.',
+  audio_too_long: 'Запрос слишком длинный. Говорите короче.',
+};
+
+/** Sends a recording to the backend assistant; errors carry the backend code as the message. */
+async function uploadRecording(driverId: string, body: Uint8Array): Promise<VoiceReply> {
+  const query = new URLSearchParams({
+    driverId, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  const response = await fetch(`${audioEndpoint}?${query}`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/octet-stream'},
+    body: body as BodyInit,
+  });
+  const result: unknown = await response.json().catch(() => undefined);
+  if (response.ok && typeof result === 'object' && result !== null &&
+      'transcript' in result && typeof result.transcript === 'string' &&
+      'text' in result && typeof result.text === 'string' &&
+      'speak' in result && typeof result.speak === 'boolean') {
+    return {transcript: result.transcript, text: result.text, speak: result.speak};
+  }
+  const code = typeof result === 'object' && result !== null && 'code' in result &&
+    typeof result.code === 'string' ? result.code : 'unavailable';
+  throw new Error(code);
+}
 
 type Confirmation =
   | {kind: 'start' | 'end'; message: string}
@@ -58,7 +86,6 @@ export function DriverVoicePanel(props: VoiceProps) {
   const draft = useRef('');
   const initialInput = useRef(props.initialInput);
   const manuallyPaused = useRef(false);
-  const autoSend = useRef<ReturnType<typeof setTimeout>>(undefined);
   const voiceSnapshot = useRef<VoiceOffer[]>(null);
   const subscription = useRef({version: 0});
   const [percent, setPercent] = useState<number>();
@@ -67,6 +94,7 @@ export function DriverVoicePanel(props: VoiceProps) {
   const [canReplay, setCanReplay] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [transcript, setTranscript] = useState('');
+  const [heard, setHeard] = useState('');
 
 
 
@@ -89,7 +117,9 @@ export function DriverVoicePanel(props: VoiceProps) {
   }, [orders]);
 
   function engine() {
-    return session.current ??= new VoiceSession(setPercent, readSelection());
+    return session.current ??= new VoiceSession(
+      setPercent, (body) => uploadRecording(latest.current.driverId, body), readSelection(),
+    );
   }
 
   function begin() {
@@ -221,22 +251,7 @@ export function DriverVoicePanel(props: VoiceProps) {
     session.current?.setConfirmationOnly(Boolean(text.trim()));
   }
 
-  function clearAutoSend() {
-    clearTimeout(autoSend.current);
-    autoSend.current = undefined;
-  }
-
-  function scheduleAutoSend() {
-    clearAutoSend();
-    setMessage('Отправим запрос через пару секунд. Скажите «нет» или нажмите «Отмена», чтобы остановить.');
-    autoSend.current = setTimeout(() => {
-      autoSend.current = undefined;
-      if (draft.current.trim() && !operation.current) void sendAssistant();
-    }, autoSendDelay);
-  }
-
   function stopListening(keepContext = false, keepModels = false) {
-    clearAutoSend();
     operation.current?.abort();
     operation.current = null;
     if (keepModels) session.current?.suspend(keepContext);
@@ -251,10 +266,23 @@ export function DriverVoicePanel(props: VoiceProps) {
   }
 
   function cancel() {
-    clearAutoSend();
     setPending(null);
     updateDraft('');
     setMessage('Действие отменено.');
+  }
+
+  async function handleReply({transcript: said, text, speak}: VoiceReply) {
+    const controller = begin();
+    if (!controller) return;
+    setHeard(said);
+    setPhase('working');
+    try {
+      orders.current?.refresh();
+      void latest.current.shift('shift.status');
+      await announce(text, controller, speak);
+    } finally {
+      finish(controller);
+    }
   }
 
   async function handleSpeech(text: string) {
@@ -299,15 +327,15 @@ export function DriverVoicePanel(props: VoiceProps) {
       command: (text) => void handleSpeech(text),
       requestStarted() {
         voiceSnapshot.current = null;
+        setHeard('');
         setPending(null);
         setMessage('');
         setAssistantOpen(true);
       },
-      transcript(text) {
-        updateDraft(text.slice(0, 500));
-        scheduleAutoSend();
-      },
-      requestError: () => setMessage('Речь не распознана. Скажите «Бадди» и повторите запрос.'),
+      reply: handleReply,
+      requestError: (reason) => setMessage(
+        (reason && audioErrors[reason]) || 'Речь не распознана. Скажите «Бадди» и повторите запрос.',
+      ),
       captureError: fail,
     }).catch(fail);
   }
@@ -317,7 +345,7 @@ export function DriverVoicePanel(props: VoiceProps) {
     const voice = session.current;
     if (!voice) return;
     voice.setModels(selection);
-    // Listening restarts so that the new Vosk and Whisper models load.
+    // Listening restarts so that the new Vosk model loads.
     if (!manuallyPaused.current) {
       stopListening(true, true);
       startListening(prepareVoiceInput(false));
@@ -353,8 +381,7 @@ export function DriverVoicePanel(props: VoiceProps) {
         if (lifecycle.version === version) initialInput.current?.close();
       });
       document.removeEventListener('visibilitychange', onVisibility);
-      clearAutoSend();
-      operation.current?.abort();
+        operation.current?.abort();
       operation.current = null;
       session.current?.close();
       session.current = null;
@@ -376,7 +403,6 @@ export function DriverVoicePanel(props: VoiceProps) {
   }
 
   async function sendAssistant() {
-    clearAutoSend();
     const text = draft.current.trim();
     if (!text) return;
     const controller = begin();
@@ -457,6 +483,7 @@ export function DriverVoicePanel(props: VoiceProps) {
       {(listening === 'loading' || phase === 'speaking') && (
         <progress aria-label="Подготовка голосовой модели" max={100} value={percent} />
       )}
+      {heard && <p>Вы сказали: «{heard}».</p>}
       {message && <p role="status">{message}</p>}
       {confirmation && (
         <div className={styles.voiceActions}>
@@ -483,7 +510,7 @@ export function DriverVoicePanel(props: VoiceProps) {
           <label htmlFor="assistant-transcript">Запрос</label>
           <textarea id="assistant-transcript" rows={3} maxLength={500}
             value={transcript}
-            onChange={(event) => { clearAutoSend(); updateDraft(event.target.value); }} />
+            onChange={(event) => updateDraft(event.target.value)} />
           <button type="submit" className={styles.primaryButton} disabled={!!phase || !transcript.trim()}>
             Отправить
           </button>

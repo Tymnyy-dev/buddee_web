@@ -1,7 +1,7 @@
 /** Location of the speech assets served by the app. */
 export const voiceRoot = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/voice/v1/`;
 
-export type VoiceModelKind = 'vosk' | 'whisper' | 'piper';
+export type VoiceModelKind = 'vosk' | 'piper';
 
 export type VoiceModelOption = {
   id: string;
@@ -24,11 +24,6 @@ export const voiceModels: Record<VoiceModelKind, readonly VoiceModelOption[]> = 
     {id: 'vosk-model-small-ru-0.15', label: 'Vosk 0.15', size: '42 МБ', note: 'Старая'},
     {id: 'vosk-model-small-ru-0.3', label: 'Vosk 0.3', size: '40 МБ', note: 'Компактная'},
   ],
-  whisper: [
-    {id: 'ggml-tiny-q5_1', label: 'Whisper tiny', size: '31 МБ', note: 'Быстрая'},
-    {id: 'ggml-base-q5_1', label: 'Whisper base', size: '57 МБ', note: 'Точнее, медленнее'},
-    {id: 'ggml-small-q5_1', label: 'Whisper small', size: '181 МБ', note: 'Самая точная, медленная'},
-  ],
   piper: [
     {id: 'ru_RU-denis-medium', label: 'Денис', size: '63 МБ', note: 'Мужской'},
     {id: 'ru_RU-dmitri-medium', label: 'Дмитрий', size: '63 МБ', note: 'Мужской'},
@@ -39,7 +34,6 @@ export const voiceModels: Record<VoiceModelKind, readonly VoiceModelOption[]> = 
 
 export const defaultSelection: VoiceSelection = {
   vosk: 'vosk-model-small-ru-0.22',
-  whisper: 'ggml-tiny-q5_1',
   piper: 'ru_RU-denis-medium',
 };
 
@@ -64,7 +58,7 @@ export function parseSelection(raw: string | null): VoiceSelection {
       const id = (value as Record<string, unknown>)[kind];
       return isKnown(kind, id) ? id : defaultSelection[kind];
     };
-    return {vosk: read('vosk'), whisper: read('whisper'), piper: read('piper')};
+    return {vosk: read('vosk'), piper: read('piper')};
   } catch {
     return defaultSelection;
   }
@@ -116,7 +110,6 @@ export function getServerSelection() {
 export function modelFiles(selection: VoiceSelection) {
   return {
     vosk: `${selection.vosk}.tar.gz`,
-    whisper: `${selection.whisper}.bin`,
     piper: `${selection.piper}.onnx`,
     piperConfig: `${selection.piper}.onnx.json`,
   };

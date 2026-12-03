@@ -276,9 +276,9 @@ export function DriverOrdersFeed({token, active, driverZone, voiceRef}: {
   const numbered = (replaying ? [] : [...recommended, ...ordinary])
     .filter((order): order is TimedOrder & {offerId: string} =>
       active && order.status === 'open' && typeof order.offerId === 'string');
-  const numbers = new Map(numbered.map((order, index) => [order.offerId, index + 1]));
+  const numbers = new Map(numbered.map((order, index) => [order.offerId, order.feedNumber ?? index + 1]));
   useImperativeHandle(voiceRef, () => ({
-    offers: () => numbered.map((order, index) => ({...order, number: index + 1}))
+    offers: () => numbered.map((order, index) => ({...order, number: order.feedNumber ?? index + 1}))
       .filter(({deadline}) => deadline === undefined || !hasOfferDeadlinePassed(deadline)),
     refresh: () => setRefreshVersion((version) => version + 1),
     async update(offer, action, price) {

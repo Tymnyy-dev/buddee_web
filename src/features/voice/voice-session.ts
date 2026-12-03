@@ -5,17 +5,28 @@ import type {VoiceSelection} from './models';
 import {loadPhrase, savePhrase} from './speech-store';
 import type {SpeechClip} from './speech-store';
 import {commandGrammar, confirmationGrammar, startsWithWakeWord, stripWakeWord} from './commands';
+import {audioSampleRate, encodeRecording, opusSupported} from './opus-encoder';
 
 export type VoiceProgress = (percent: number) => void;
 
+/** What the backend heard and answered for a recording. */
+export type VoiceReply = {transcript: string; text: string; speak: boolean};
+
+/** Uploads an encoded recording; rejects with an `Error` whose message is the backend code. */
+export type VoiceUpload = (body: Uint8Array) => Promise<VoiceReply>;
+
 const root = voiceRoot;
-const sampleRate = 16000;
+const sampleRate = audioSampleRate;
 /** Models stay in memory this long after listening stops, then they are released. */
 const idleModelTimeout = 10 * 60 * 1000;
 const speechCacheSize = 30;
 const minSentenceLength = 24;
 /** Silence after speech that ends a request. */
 const silenceTail = 0.9;
+/** The backend rejects recordings longer than 15 s. */
+const maxRequestSeconds = 14;
+/** Audio kept before the wake word was recognized, so the first words are not lost. */
+const wakeMargin = 0.2;
 const minSpeechEnergy = 1e-4;
 const maxSpeechEnergy = 3e-3;
 const noiseMargin = 4;
@@ -45,7 +56,7 @@ type PendingJob = {
 
 class InferenceWorker {
   // Version the worker URL when its message format changes.
-  private readonly worker = new Worker(root + 'inference.worker.js?v=3');
+  private readonly worker = new Worker(root + 'inference.worker.js?v=4');
   private pending?: PendingJob;
 
   constructor(progress: VoiceProgress) {
@@ -161,8 +172,8 @@ type Listener = {
   partial(text: string): void;
   command(text: string): void;
   requestStarted(): void;
-  transcript(text: string): void;
-  requestError(): void;
+  reply(reply: VoiceReply): Promise<void>;
+  requestError(reason?: string): void;
   captureError(error: unknown): void;
 };
 
@@ -191,8 +202,6 @@ export class VoiceSession {
   private context?: AudioContext;
   private vosk?: Model;
   private recognizer?: KaldiRecognizer;
-  private whisper?: InferenceWorker;
-  private warmup?: Promise<void>;
   private piper?: InferenceWorker;
   private piperWarmup?: Promise<void>;
   private readonly speechCache = new Map<string, SpeechClip>();
@@ -214,6 +223,7 @@ export class VoiceSession {
 
   constructor(
     private readonly progress: VoiceProgress,
+    private readonly upload: VoiceUpload,
     private models: VoiceSelection = defaultSelection,
   ) {}
 
@@ -228,11 +238,6 @@ export class VoiceSession {
       this.suspendVosk();
       this.vosk?.terminate();
       this.vosk = undefined;
-    }
-    if (models.whisper !== previous.whisper) {
-      this.whisper?.close();
-      this.whisper = undefined;
-      this.warmup = undefined;
     }
     if (models.piper !== previous.piper) {
       this.piper?.close();
@@ -269,6 +274,8 @@ export class VoiceSession {
     if (generation !== this.generation) return;
     const context = this.context;
     if (!context?.audioWorklet) throw new Error('AudioWorklet unavailable');
+    if (!await opusSupported()) throw new Error('Opus encoder unavailable');
+    if (generation !== this.generation) return;
     await Promise.all([context.audioWorklet.addModule(root + 'capture.worklet.js'), this.loadVosk(generation)]);
     if (generation !== this.generation) return;
     voiceSpan('Микрофон и Vosk готовы', 'start');
@@ -285,16 +292,7 @@ export class VoiceSession {
     }
     this.source.connect(this.capture);
     this.resumeVosk();
-    this.preloadModels(generation);
-  }
-
-  /** Loads Whisper first, since a question needs it sooner, then Piper. */
-  private preloadModels(generation: number) {
-    this.preloadWhisper();
-    const next = () => {
-      if (generation === this.generation) this.preloadPiper();
-    };
-    void this.warmup?.then(next, next);
+    this.preloadPiper();
   }
 
   private async loadVosk(generation: number) {
@@ -317,28 +315,6 @@ export class VoiceSession {
     } finally {
       clearTimeout(timeout);
       if (generation === this.generation) this.cancelLoad = undefined;
-    }
-  }
-
-  private preloadWhisper() {
-    this.warmup ??= this.loadWhisper();
-    void this.warmup.catch(() => undefined);
-  }
-
-  private async loadWhisper() {
-    const worker = new InferenceWorker(() => {});
-    this.whisper = worker;
-    voiceMark('whisper-load');
-    try {
-      await worker.run({type: 'loadWhisper', model: this.models.whisper});
-      voiceSpan('Whisper загружен', 'whisper-load');
-    } catch (error) {
-      worker.close();
-      if (this.whisper === worker) {
-        this.whisper = undefined;
-        this.warmup = undefined;
-      }
-      throw error;
     }
   }
 
@@ -412,7 +388,6 @@ export class VoiceSession {
       this.request = {samples, length, wakeEnd: length};
       if (stripWakeWord(text).replaceAll('[unk]', '').trim()) this.request.speechEnd = length;
       this.suspendVosk();
-      this.preloadWhisper();
       this.listener?.requestStarted();
       this.listener?.status('recording');
     } else if (final && text) {
@@ -449,8 +424,8 @@ export class VoiceSession {
         request.speechEnd = request.length;
       }
       if (request.speechEnd !== undefined &&
-          (request.length - request.speechEnd >= silenceTail * sampleRate || elapsed >= 20 * sampleRate)) {
-        void this.transcribeRequest(request);
+          (request.length - request.speechEnd >= silenceTail * sampleRate || elapsed >= maxRequestSeconds * sampleRate)) {
+        void this.sendRequest(request);
       } else if (request.speechEnd === undefined && elapsed >= 5 * sampleRate) {
         this.request = undefined;
         this.listener?.partial('');
@@ -466,7 +441,7 @@ export class VoiceSession {
     this.recognizer.acceptWaveformFloat(pcm, sampleRate);
   }
 
-  private async transcribeRequest(request: RequestAudio) {
+  private async sendRequest(request: RequestAudio) {
     const generation = this.generation;
     this.request = undefined;
     this.transcribing = true;
@@ -474,27 +449,18 @@ export class VoiceSession {
     voiceSpan('Запись запроса', 'wake', 'record-end');
     this.listener?.status('recognizing');
     try {
-      this.preloadWhisper();
-      await this.warmup;
-      if (generation !== this.generation || !this.whisper) return;
-      const pcm = request.samples.slice(0, Math.min(request.length, request.speechEnd! + sampleRate / 4));
-      const value = await this.whisper.run({type: 'transcribe', audio: pcm}, [pcm.buffer]);
+      const start = Math.max(0, request.wakeEnd - Math.round(wakeMargin * sampleRate));
+      const end = Math.min(request.length, request.speechEnd! + sampleRate / 4);
+      const {body} = await encodeRecording(request.samples.slice(start, end));
+      const reply = await this.upload(body);
       if (generation !== this.generation) return;
-      voiceSpan('Whisper распознал', 'record-end');
-      if (typeof value !== 'string') throw new Error('Invalid Whisper result');
-      const text = stripWakeWord(value);
-      if (text) {
-        this.setConfirmationOnly(true);
-        this.listener?.transcript(text);
-      } else {
-        this.listener?.requestError();
-      }
-    } catch {
+      voiceSpan('Бэкенд распознал и ответил', 'record-end');
+      const text = stripWakeWord(reply.transcript);
+      if (text) await this.listener?.reply({...reply, transcript: text});
+      else this.listener?.requestError();
+    } catch (error) {
       if (generation !== this.generation) return;
-      this.whisper?.close();
-      this.whisper = undefined;
-      this.warmup = undefined;
-      this.listener?.requestError();
+      this.listener?.requestError(error instanceof Error ? error.message : undefined);
     } finally {
       if (generation === this.generation) {
         this.transcribing = false;
@@ -646,9 +612,6 @@ export class VoiceSession {
     this.cancelIdleRelease();
     this.vosk?.terminate();
     this.vosk = undefined;
-    this.whisper?.close();
-    this.whisper = undefined;
-    this.warmup = undefined;
     this.piper?.close();
     this.piper = undefined;
     this.piperWarmup = undefined;

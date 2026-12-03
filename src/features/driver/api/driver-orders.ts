@@ -42,6 +42,7 @@ export interface DriverOrder {
   tripDistanceKm?: number | null;
   tripDistanceEstimated?: boolean;
   offerId?: string | null;
+  feedNumber?: number | null;
   createdAt?: string;
   replayed?: boolean;
   marketMedianRub?: number | null;
@@ -91,7 +92,8 @@ function isDriverOrder(value: unknown): value is DriverOrder {
     isOptionalDistance(order.tripDistanceKm) &&
     (order.tripDistanceEstimated === undefined ||
       typeof order.tripDistanceEstimated === 'boolean') &&
-    (order.offerId == null || typeof order.offerId === 'string')
+    (order.offerId == null || typeof order.offerId === 'string') &&
+    (order.feedNumber == null || Number.isSafeInteger(order.feedNumber))
   );
 }
 

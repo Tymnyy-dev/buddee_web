@@ -9,7 +9,6 @@ import styles from './home-screen.module.css';
 
 const titles: Record<VoiceModelKind, string> = {
   vosk: 'Vosk: слово «Бадди» и команды',
-  whisper: 'Whisper: свободные вопросы',
   piper: 'Piper: голос ответа',
 };
 

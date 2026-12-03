@@ -17,7 +17,6 @@ PROJECT = RUNTIME.parents[3]
 OUTPUT = PROJECT / "public" / "voice" / "v1"
 PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/"
 VOSK_BASE = "https://alphacephei.com/vosk/models/"
-WHISPER_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
 
 # Model ids match the ids in src/features/voice/models.ts.
 VOSK = {
@@ -25,11 +24,6 @@ VOSK = {
     "vosk-model-small-ru-0.4": "7a12c021d04a359ec07dc582bb3203dd3c225ade3c5598958458c5f973b44811",
     "vosk-model-small-ru-0.15": "09157fb0d7e63fcf387bf35480248eafea40d4f516c4cbf8bb001da82fce7303",
     "vosk-model-small-ru-0.3": "6ac5e422fe49c92eeefb0409fffd1c152b8b7c2fc6b3eb383ce5ba0cb3719a69",
-}
-WHISPER = {
-    "ggml-tiny-q5_1": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
-    "ggml-base-q5_1": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
-    "ggml-small-q5_1": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
 }
 # voice: (model checksum, configuration checksum)
 PIPER = {
@@ -52,20 +46,12 @@ PIPER = {
 }
 DEFAULTS = {
     "vosk": ["vosk-model-small-ru-0.22"],
-    "whisper": ["ggml-tiny-q5_1"],
     "piper": ["ru_RU-denis-medium"],
 }
 
-ARTIFACTS = {
-    "whisper-source.tar.gz": (
-        "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.8.2",
-        "bcee25589bb8052d9e155369f6759a05729a2022d2a8085c1aa4345108523077",
-    ),
-}
+ARTIFACTS = {}
 for _name, _digest in VOSK.items():
     ARTIFACTS[_name + ".zip"] = (VOSK_BASE + _name + ".zip", _digest)
-for _name, _digest in WHISPER.items():
-    ARTIFACTS[_name + ".bin"] = (WHISPER_BASE + _name + ".bin", _digest)
 for _name, (_model, _config) in PIPER.items():
     _voice = _name.split("-")[1]
     ARTIFACTS[_name + ".onnx"] = (f"{PIPER_BASE}{_voice}/medium/{_name}.onnx", _model)
@@ -79,7 +65,7 @@ def selected_models():
         return DEFAULTS
     if profile != "full":
         raise ValueError("BUDDEE_VOICE_PROFILE must be full or light")
-    return {"vosk": list(VOSK), "whisper": list(WHISPER), "piper": list(PIPER)}
+    return {"vosk": list(VOSK), "piper": list(PIPER)}
 
 
 def sha256(path):
@@ -142,27 +128,12 @@ def pack_vosk(archive, work, output, name):
                         tar.addfile(info)
 
 
-def build_whisper(archive, work):
-    with tarfile.open(archive) as source:
-        source.extractall(work, filter="data")
-    for name in ("whisper-binding.cpp", "build-whisper.sh"):
-        shutil.copyfile(RUNTIME / name, work / name)
-    subprocess.run([
-        "docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
-        "-v", f"{work}:/work", "emscripten/emsdk:4.0.12",
-        "sh", "/work/build-whisper.sh", "/work/whisper.cpp-1.8.2",
-        "/work/assets", "/work/whisper-binding.cpp",
-    ], check=True)
-
-
 def main():
     cache = Path(os.environ.get("BUDDEE_VOICE_DOWNLOAD_CACHE",
                                 Path.home() / ".cache" / "buddee-voice"))
     cache.mkdir(parents=True, exist_ok=True)
     models = selected_models()
-    names = ["whisper-source.tar.gz"]
-    names += [name + ".zip" for name in models["vosk"]]
-    names += [name + ".bin" for name in models["whisper"]]
+    names = [name + ".zip" for name in models["vosk"]]
     for name in models["piper"]:
         names += [name + ".onnx", name + ".onnx.json"]
     with tempfile.TemporaryDirectory(prefix="buddee-voice-") as directory:
@@ -171,14 +142,12 @@ def main():
         assets.mkdir()
         with concurrent.futures.ThreadPoolExecutor() as pool:
             downloads = {name: pool.submit(download, cache, name) for name in names}
-            whisper = pool.submit(lambda: build_whisper(downloads["whisper-source.tar.gz"].result(), work))
             copy_runtime(assets)
             for name in models["vosk"]:
                 pack_vosk(downloads[name + ".zip"].result(), work, assets, name)
             for name in names:
-                if name.endswith((".bin", ".onnx", ".onnx.json")):
+                if name.endswith((".onnx", ".onnx.json")):
                     shutil.copyfile(downloads[name].result(), assets / name)
-            whisper.result()
         (assets / "models.json").write_text(json.dumps(models, indent=2) + "\n")
         OUTPUT.mkdir(parents=True, exist_ok=True)
         for asset in assets.iterdir():
