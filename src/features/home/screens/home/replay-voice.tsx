@@ -45,16 +45,21 @@ export function ReplayVoice({driverId, active, selectionId, status}: {
     if (command === 'shift.status') return running ? 'Смена активна.' : 'Смена закрыта.';
     try {
       if (command === 'shift.end') {
-        const response = await fetch(replayEndpoint, {method: 'DELETE'});
+        const response = await fetch(replayEndpoint, {
+          method: 'DELETE',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({driverId}),
+        });
         return response.ok ? 'Смена закрыта.' : 'Не удалось закрыть смену.';
       }
-      if (!selection) return 'Выберите смену в симуляторе.';
+      if (!selection || !driverId) return 'Выберите смену в симуляторе.';
       const response = await fetch(replayEndpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({selectionId: selection}),
+        body: JSON.stringify({selectionId: selection, driverId}),
       });
-      if (response.status === 409) return 'Выбор смены изменился или прогон уже запущен.';
+      if (response.status === 403) return 'В симуляторе выбран другой водитель.';
+      if (response.status === 409) return 'Выбор смены изменился.';
       return response.ok ? 'Смена запущена.' : `Не удалось начать смену. ${current}`;
     } catch {
       return 'Нет связи с сервером. Попробуйте снова.';

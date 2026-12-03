@@ -62,10 +62,11 @@ export function DriverOrderCard({
   offerNumber?: number;
   remainingSeconds?: number;
 } & ({
+  /** Simulated feed: actions appear only when both handlers are given. */
   readOnly: true;
-  actionsDisabled?: never;
-  onAccept?: never;
-  onHide?: never;
+  actionsDisabled?: boolean;
+  onAccept?: (price: number) => void;
+  onHide?: () => void;
 } | {
   readOnly?: false;
   actionsDisabled: boolean;
@@ -160,6 +161,23 @@ export function DriverOrderCard({
       {readOnly && order.distanceKm != null && (
         <div className={styles.offerDetails}>
           <span>{formatDistance(order.distanceKm)} до зоны подачи</span>
+        </div>
+      )}
+      {readOnly && onAccept && onHide && (
+        <div className={styles.actions}>
+          <DriverBidForm
+            initialPrice={order.offeredPrice}
+            disabled={actionsDisabled ?? false}
+            onSend={onAccept}
+          />
+          <button
+            type="button"
+            className={styles.hideAction}
+            disabled={actionsDisabled}
+            onClick={onHide}
+          >
+            Отклонить
+          </button>
         </div>
       )}
       {!readOnly && order.status === 'open' && order.offerId != null && (

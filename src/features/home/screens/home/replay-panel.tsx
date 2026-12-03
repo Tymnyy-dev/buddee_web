@@ -36,6 +36,27 @@ function eventDetails({type, data}: ShiftReplayEvent) {
   return details.join(' · ');
 }
 
+interface ReplayDecision {
+  decision: 'accept' | 'decline';
+  price?: number;
+}
+
+function parseDecisions(value: unknown) {
+  const result: Record<string, ReplayDecision> = {};
+  if (typeof value !== 'object' || value === null) return result;
+  for (const [orderId, entry] of Object.entries(value)) {
+    if (typeof entry !== 'object' || entry === null || !('decision' in entry)) continue;
+    if (entry.decision !== 'accept' && entry.decision !== 'decline') continue;
+    result[orderId] = {
+      decision: entry.decision,
+      ...('price' in entry && typeof entry.price === 'number' ? {price: entry.price} : {}),
+    };
+  }
+  return result;
+}
+
+const offersEndpoint = `${process.env.NEXT_PUBLIC_BUDDEE_BASE_PATH ?? ''}/api/driver/offers`;
+
 const statuses = {
   waiting: 'Ожидаем запуск смены.',
   running: 'Воспроизведение идёт.',
@@ -64,7 +85,10 @@ export function ReplayPanel() {
   const [timeline, setTimeline] = useState<TimelineRow[]>([]);
   const [timelineLimit, setTimelineLimit] = useState(timelinePageSize);
   const [status, setStatus] = useState('Подключаемся к бэкенду…');
-  const [startDisabled, setStartDisabled] = useState(true);
+  const [connected, setConnected] = useState(false);
+  const [decisions, setDecisions] = useState<Record<string, ReplayDecision>>({});
+  const [decisionError, setDecisionError] = useState('');
+  const [deciding, setDeciding] = useState(false);
   const [shiftActive, setShiftActive] = useState(false);
   const [prepared, setPrepared] = useState<{
     id: string; driverId: string; start: string;
@@ -113,8 +137,9 @@ export function ReplayPanel() {
               : undefined);
             setStatus(statuses[frame.status as keyof typeof statuses]);
             const active = frame.status === 'running' || frame.status === 'paused';
-            setStartDisabled(active);
+            setConnected(true);
             setShiftActive(active);
+            setDecisions(parseDecisions('decisions' in frame ? frame.decisions : undefined));
             return;
           }
           if (frame.type !== 'replay_event' || frame.runId !== cursor.current.runId ||
@@ -139,7 +164,7 @@ export function ReplayPanel() {
       });
       socket.addEventListener('close', () => {
         if (stopped) return;
-        setStartDisabled(true);
+        setConnected(false);
         setShiftActive(false);
         setStatus('Связь с бэкендом прервана. Переподключаемся…');
         retry = setTimeout(connect, 1500);
@@ -153,6 +178,26 @@ export function ReplayPanel() {
       socket.close();
     };
   }, []);
+
+  const driverId = shift?.driverId ?? prepared?.driverId;
+
+  async function decide(orderId: string, action: 'accept' | 'decline', price?: number) {
+    if (!driverId || deciding) return;
+    setDeciding(true);
+    setDecisionError('');
+    try {
+      const response = await fetch(offersEndpoint, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({driverId, orderId, action, price}),
+      });
+      if (!response.ok) throw new Error('Decision failed');
+    } catch {
+      setDecisionError('Не удалось отправить ответ. Заказ мог устареть.');
+    } finally {
+      setDeciding(false);
+    }
+  }
 
   const details = snapshot && [
     snapshot.replay_ts && formatTime(snapshot.replay_ts),
@@ -168,20 +213,32 @@ export function ReplayPanel() {
         {prepared ? (
           <p>Выбран водитель {prepared.driverId} · {formatTime(prepared.start)}</p>
         ) : <p>Выберите смену в симуляторе.</p>}
-        <StartShiftForm key={prepared?.id} selectionId={prepared?.id} disabled={startDisabled} />
-        {shiftActive && <EndShiftButton />}
+        <StartShiftForm key={prepared?.id} selectionId={prepared?.id} driverId={driverId}
+          disabled={!connected} running={shiftActive} />
+        {shiftActive && <EndShiftButton driverId={driverId} />}
       </section>
-      <ReplayVoice driverId={shift?.driverId ?? prepared?.driverId} active={shiftActive} selectionId={prepared?.id} status={status} />
+      <ReplayVoice driverId={driverId} active={shiftActive} selectionId={prepared?.id} status={status} />
       {snapshot && (
         <section className={styles.ordersFeed}>
           <h2>Лента симуляции</h2>
           {details && <p className={styles.feedMessage}>{details}</p>}
+          {decisionError && <p role="alert">{decisionError}</p>}
           {snapshot.orders.length === 0 ? <p className={styles.feedMessage}>Лента пуста.</p> : (
             <ul className={styles.ordersList}>
-              {snapshot.orders.map((order, index) => (
-                <DriverOrderCard key={`${order.id}:${index}`} order={order}
-                  offerNumber={index + 1} readOnly />
-              ))}
+              {snapshot.orders.flatMap((order, index) => {
+                const answer = decisions[order.id];
+                if (answer?.decision === 'decline') return [];
+                const card = answer ? {...order, respondedPrice: answer.price ?? order.offeredPrice} : order;
+                return [(
+                  <DriverOrderCard key={`${order.id}:${index}`} order={card}
+                    offerNumber={index + 1} readOnly
+                    actionsDisabled={deciding}
+                    onAccept={shiftActive && !answer
+                      ? price => void decide(order.id, 'accept', price) : undefined}
+                    onHide={shiftActive && !answer
+                      ? () => void decide(order.id, 'decline') : undefined} />
+                )];
+              })}
             </ul>
           )}
         </section>

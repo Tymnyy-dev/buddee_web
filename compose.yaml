@@ -7,7 +7,7 @@ services:
         NEXT_PUBLIC_BUDDEE_BASE_PATH: "${NEXT_PUBLIC_BUDDEE_BASE_PATH:-}"
     environment:
       BUDDEE_BACKEND_URL: "${BUDDEE_BACKEND_URL:-http://backend:8080}"
-      REPLAY_DRIVER_KEY: "${REPLAY_DRIVER_KEY:-}"
+      SERVICE_TOKEN: "${SERVICE_TOKEN:-}"
     ports:
       - "${BUDDEE_FRONTEND_BIND:-127.0.0.1}:${BUDDEE_FRONTEND_PORT:-3000}:3000"
     networks:
