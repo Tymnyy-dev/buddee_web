@@ -180,7 +180,10 @@ export function ReplayPanel() {
     };
   }, []);
 
-  const driverId = shift?.driverId ?? prepared?.driverId;
+  // After a run ends, `shift` still describes it; a newly selected shift
+  // belongs to the prepared driver, who may differ.
+  const driverId = (shiftActive ? shift?.driverId : undefined) ??
+    prepared?.driverId ?? shift?.driverId;
 
   const busy = useRef(false);
 
@@ -241,7 +244,7 @@ export function ReplayPanel() {
     <>
       <div className={styles.controls}>
       <section className={`${styles.shiftPanel} ${styles.replaySettings}`}>
-        {shift && <h2>Водитель {shift.driverId} · смена {shift.shiftId}</h2>}
+        {shift && (shiftActive || !prepared) && <h2>Водитель {shift.driverId} · смена {shift.shiftId}</h2>}
         <p role="status">{status}</p>
         {prepared ? (
           <p>Выбран водитель {prepared.driverId} · {formatTime(prepared.start)}</p>

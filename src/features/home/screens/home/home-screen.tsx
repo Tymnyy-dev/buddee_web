@@ -1,4 +1,5 @@
 import {ReplayPanel} from './replay-panel';
+import {VoicePreloader} from './voice-preloader';
 import styles from './home-screen.module.css';
 
 /** Displays the driver dashboard and the current backend connection status. */
@@ -8,6 +9,7 @@ export function HomeScreen({backendAvailable}: {backendAvailable: boolean}) {
 
   return (
     <>
+      <VoicePreloader />
       <header className={styles.top}>
         <div className={`${styles.shell} ${styles.brand}`}>
           <strong>buddee<span>.</span></strong>
