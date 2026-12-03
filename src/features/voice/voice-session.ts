@@ -45,7 +45,7 @@ type PendingJob = {
 
 class InferenceWorker {
   // Version the worker URL when its message format changes.
-  private readonly worker = new Worker(root + 'inference.worker.js?v=2');
+  private readonly worker = new Worker(root + 'inference.worker.js?v=3');
   private pending?: PendingJob;
 
   constructor(progress: VoiceProgress) {
